@@ -10,6 +10,8 @@
   "packageManager": "pnpm@10.33.4",
   "scripts": {
     "start": "node --env-file-if-exists=.env src/cli/start.ts",
+    "build": "vite build --config web/vite.config.ts",
+    "dev:web": "vite --config web/vite.config.ts",
     "scan": "node --env-file-if-exists=.env src/cli/scan.ts",
     "report": "node --env-file-if-exists=.env src/cli/report.ts",
     "changes": "node --env-file-if-exists=.env src/cli/changes.ts",
@@ -17,11 +19,20 @@
     "import-json": "node --env-file-if-exists=.env src/cli/import.ts",
     "scrub": "node --env-file-if-exists=.env src/cli/scrub.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
     "typescript": "7.0.2",
+    "vite": "8.3.4",
     "vitest": "5.0.3"
+  },
+  "dependencies": {
+    "fastify": "5.12.5"
   }
 }

@@ -2,7 +2,7 @@ import type { ChangeSet } from "../changes/diff.ts";
 import { formatChangesMarkdown } from "../changes/format.ts";
 import { ACCESS_GROUPS, ACCESS_LABELS } from "../collect/access.ts";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../product.ts";
-import { formatBytes, formatDate, guestAddresses, guestDisks, Lab } from "../rules/lab.ts";
+import { formatBytes, formatDate, guestAddresses, guestDisks, guestOs, Lab } from "../rules/lab.ts";
 import { SEVERITIES, type Finding, type Severity } from "../rules/types.ts";
 import type { ConnectionSnapshot, GuestSnapshot, Snapshot } from "../snapshot.ts";
 
@@ -135,7 +135,7 @@ function guestRow(lab: Lab, conn: ConnectionSnapshot, g: GuestSnapshot, findings
   const last = lab.newestOk(conn, g);
   const mine = findings.filter((f) => f.target.kind === "guest" && f.target.connectionId === conn.id && f.target.id === String(g.vmid));
   const worst = SEVERITIES.find((s) => mine.some((f) => f.severity === s));
-  return `| ${g.vmid} | ${cell(g.name)} | ${g.type === "qemu" ? "VM" : "CT"}${g.template ? " template" : ""} | ${g.status} | ${ips} | ${cell(osName(g))} | ${g.resource.maxcpu ?? "?"} | ${formatBytes(Number(g.resource.maxmem ?? 0))} | ${formatBytes(disk)} | ${last ? `${formatDate(last.taskStart)} → ${last.storage ?? "dumpdir"}` : "none found"} | ${mine.length ? `${mine.length} (worst: ${worst})` : "–"} |`;
+  return `| ${g.vmid} | ${cell(g.name)} | ${g.type === "qemu" ? "VM" : "CT"}${g.template ? " template" : ""} | ${g.status} | ${ips} | ${cell(guestOs(g))} | ${g.resource.maxcpu ?? "?"} | ${formatBytes(Number(g.resource.maxmem ?? 0))} | ${formatBytes(disk)} | ${last ? `${formatDate(last.taskStart)} → ${last.storage ?? "dumpdir"}` : "none found"} | ${mine.length ? `${mine.length} (worst: ${worst})` : "–"} |`;
 }
 
 function storageTable(lab: Lab, conn: ConnectionSnapshot): string[] {
@@ -170,24 +170,6 @@ function coverage(snapshot: Snapshot): string[] {
   }
   const warnings = snapshot.connections.flatMap((c) => c.warnings.map((w) => `- ${c.name}: ${w}`));
   return [...out, "", ...(warnings.length ? ["**Warnings**", "", ...warnings, ""] : [])];
-}
-
-const OSTYPE: Record<string, string> = {
-  l26: "Linux",
-  l24: "Linux 2.4",
-  win11: "Windows 11",
-  win10: "Windows 10",
-  win8: "Windows 8",
-  win7: "Windows 7",
-  wxp: "Windows XP",
-  other: "Other",
-};
-
-function osName(g: GuestSnapshot): string {
-  const info = g.agent?.osInfo as Record<string, unknown> | undefined;
-  if (info && typeof info["pretty-name"] === "string") return info["pretty-name"];
-  const ostype = typeof g.config?.ostype === "string" ? g.config.ostype : "";
-  return OSTYPE[ostype] ?? (ostype ? ostype[0]!.toUpperCase() + ostype.slice(1) : "–");
 }
 
 function countBySeverity(findings: Finding[]): Record<Severity, number> {

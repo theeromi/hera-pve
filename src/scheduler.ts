@@ -47,9 +47,34 @@ export class Scheduler {
     return this.#running ?? Promise.resolve();
   }
 
+  get intervalMinutes(): number {
+    return this.#options.intervalMinutes;
+  }
+
+  /** Takes effect from the next check; the last run time is kept. */
+  set intervalMinutes(minutes: number) {
+    this.#options.intervalMinutes = minutes;
+  }
+
+  get running(): boolean {
+    return this.#running !== undefined;
+  }
+
+  /** Runs the task now unless it's already running (the "Scan now" button). Returns whether it started. */
+  runNow(): boolean {
+    if (this.#running) return false;
+    void this.#run();
+    return true;
+  }
+
   /** Runs the task if it's due and not already running. Returns whether it ran. */
   async tick(): Promise<boolean> {
     if (this.#running || this.nextRunAt() > this.#options.now()) return false;
+    await this.#run();
+    return true;
+  }
+
+  async #run(): Promise<void> {
     this.#lastRunAt = this.#options.now();
     this.#running = this.#options.run().catch(this.#options.onError);
     try {
@@ -57,7 +82,6 @@ export class Scheduler {
     } finally {
       this.#running = undefined;
     }
-    return true;
   }
 }
 

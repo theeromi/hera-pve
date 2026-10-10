@@ -60,7 +60,8 @@ export const notInBackupJob: Rule = {
         if (enabled.length > 0) return [];
         const proxmoxMissesIt = !(conn.notBackedUp ?? []).some((g) => Number(g.vmid) === guest.vmid);
         const enabledJobs = (conn.backupJobs ?? []).filter(isEnabled);
-        const listJob = enabledJobs.find((j) => typeof j.vmid === "string" && !j.all);
+        // Never suggest adding a backup server to a job that backs up to itself.
+        const listJob = enabledJobs.find((j) => typeof j.vmid === "string" && !j.all && !lab.servedBy(conn, String(j.storage), guest));
         const disabledJob = disabled[0];
 
         const commands = disabledJob

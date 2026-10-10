@@ -1,0 +1,148 @@
+// Shapes the API sends to the web UI. Type-only: the UI imports these.
+
+import type { ChangeSet } from "../changes/diff.ts";
+import type { AccessEntry, AccessGroup } from "../collect/access.ts";
+import type { Settings } from "../db/settings.ts";
+import type { RecoverySheet } from "../recovery/sheet.ts";
+import type { Address, StorageLocation } from "../rules/lab.ts";
+import type { Finding, Severity } from "../rules/types.ts";
+
+export type { ChangeSet, RecoverySheet, Settings, Severity, StorageLocation };
+
+export interface SessionDto {
+  user: { username: string } | null;
+  /** No account yet: the UI shows first-run setup. */
+  needsSetup: boolean;
+}
+
+export interface ScanInfo {
+  id: number;
+  startedAt: string;
+  finishedAt: string;
+  status: "ok" | "partial" | "failed";
+  trigger: "manual" | "schedule" | "import";
+}
+
+export interface Ack {
+  kind: "mute" | "ack";
+  until: string | null;
+  note: string;
+  createdAt: string;
+}
+
+export type FindingDto = Finding & { ack?: Ack; muted: boolean };
+
+export type SeverityCounts = Record<Severity, number>;
+
+export interface ServerSummary {
+  id: string;
+  name: string;
+  host: string;
+  pveVersion: string | null;
+  status: "ok" | "failed";
+  failure?: string;
+  clusterName: string | null;
+  nodes: string[];
+  guests: number;
+  backedUpRecently: number;
+  findings: SeverityCounts;
+}
+
+export interface StoreDto {
+  key: string;
+  names: Array<{ connectionName: string; storage: string; node: string; type: string }>;
+  location: StorageLocation;
+  usedBytes: number;
+  totalBytes: number;
+  pct: number;
+  largestDisks: Array<{ connectionId: string; connectionName: string; vmid: number; label: string; disk: string; bytes: number }>;
+  backups: number;
+}
+
+export interface OverviewDto {
+  scan: ScanInfo | null;
+  nextScanAt: string | null;
+  scanning: boolean;
+  counts: { servers: number; nodes: number; vms: number; containers: number; templates: number };
+  findings: SeverityCounts;
+  muted: number;
+  servers: ServerSummary[];
+  topFindings: FindingDto[];
+  stores: StoreDto[];
+  changes: { headline: string; count: number; fromScannedAt: string } | null;
+}
+
+export interface GuestRow {
+  connectionId: string;
+  connectionName: string;
+  vmid: number;
+  type: "qemu" | "lxc";
+  name: string;
+  node: string;
+  status: string;
+  template: boolean;
+  ips: string[];
+  os: string;
+  vcpu: number;
+  memBytes: number;
+  diskBytes: number;
+  lastBackup: { at: number; storage: string | null } | null;
+  findings: { count: number; worst: Severity | null };
+  purpose: string;
+  tags: string[];
+}
+
+export interface GuestDetailDto {
+  row: GuestRow;
+  purpose: string;
+  owner: string;
+  notesInProxmox: boolean;
+  onboot: boolean;
+  agent: { enabled: boolean; status: string | null; reason?: string } | null;
+  addresses: Address[];
+  backupJobs: { enabled: string[]; disabled: string[] };
+  backups: Array<{ at: number; status: "ok" | "failed" | "unknown"; storage: string | null; target: string | null; archive: string | null; size?: string; error?: string }>;
+  snapshots: Array<{ name: string; at: number | null; description: string; vmstate: boolean }>;
+  findings: FindingDto[];
+  recovery: RecoverySheet;
+}
+
+export interface ScansDto {
+  scans: Array<ScanInfo & { findings: SeverityCounts; guests: number }>;
+}
+
+export interface ChangesDto {
+  scan: ScanInfo;
+  previous: ScanInfo | null;
+  changes: ChangeSet | null;
+  headline: string | null;
+}
+
+export interface SetupDto {
+  connections: Array<{
+    id: string;
+    name: string;
+    host: string;
+    port: number;
+    tokenId: string;
+    tls: { mode: "system" | "ca" | "fingerprint"; caFile?: string; caSubject?: string; caExpires?: string; caFingerprint?: string; servername?: string };
+    scanned: boolean;
+    status: "ok" | "failed" | null;
+    failure?: string;
+    pveVersion: string | null;
+    clusterName: string | null;
+    nodes: string[];
+    privileges: string[];
+    privsep: number | null;
+    access: Record<AccessGroup, AccessEntry> | null;
+    warnings: string[];
+    errors: Array<{ path: string; status: number; message: string }>;
+  }>;
+  dataDir: string;
+  lastScanAt: string | null;
+}
+
+export interface SettingsDto {
+  settings: Settings;
+  username: string;
+}

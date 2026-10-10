@@ -44,6 +44,13 @@ describe("the real lab (scrubbed)", () => {
     expect(f?.fix.commands[0]?.lines).toEqual(["vzdump 102 --storage store-1 --mode snapshot"]);
   });
 
+  test("the backup server is never told to back up to itself", () => {
+    const forPbs = findings.filter((f) => f.target.connectionId === "pve1" && f.target.id === "102");
+    const commands = forPbs.flatMap((f) => f.fix.commands.flatMap((c) => c.lines)).join("\n");
+    expect(commands).not.toContain("store-3");
+    expect(byRule(forPbs, "not-in-backup-job")[0]?.fix.commands[0]?.lines[0]).toMatch(/^pvesh create \/cluster\/backup .*--storage store-1 --vmid 102 /);
+  });
+
   test("a running guest without backups is critical; stopped ones are high", () => {
     const missing = byRule(findings, "no-recent-backup");
     expect(missing.filter((f) => f.severity === "critical").map((f) => f.target.label)).toEqual(['VM 102 "guest-03"']);
@@ -104,6 +111,26 @@ describe("rules on modified copies of the lab", () => {
     const [f, ...rest] = byRule(runRules(s), "storage-nearly-full");
     expect(rest).toEqual([]);
     expect(f?.details[0]).toMatch(/configured as: .*store-3 on server-a.*store-5 on server-c/);
+  });
+
+  test("views of one NAS that differ by a few MB still count as one store, but separate hosts' local disks never merge", () => {
+    const s = lab();
+    const entries = s.connections.flatMap((c) => c.storage.byNode.flatMap((b) => b.entries ?? []));
+    const pbs = conn(s, "pve1").storage.byNode[0]!.entries!.find((e) => e.storage === "store-3")!;
+    const [total, used] = [Number(pbs.total), Number(pbs.used)];
+    // PBS measures from inside its VM: a slightly different total and usage.
+    pbs.total = total + 909_312;
+    pbs.used = used - 16_000_000;
+    for (const e of entries) if (Number(e.total) === total && Number(e.used) === used) e.used = Math.floor(total * 0.9);
+    pbs.used = Math.floor(total * 0.9) - 16_000_000;
+    const found = byRule(runRules(s), "storage-nearly-full");
+    expect(found).toHaveLength(1);
+    // Two hosts' "local" storages with identical numbers stay separate.
+    const t2 = lab();
+    const [a, b] = [conn(t2, "pve1"), conn(t2, "pve2")].map((c) => c.storage.byNode[0]!.entries!.find((e) => e.storage === "local")!);
+    Object.assign(b!, { total: a!.total, used: Math.floor(Number(a!.total) * 0.9) });
+    Object.assign(a!, { used: Math.floor(Number(a!.total) * 0.9) });
+    expect(byRule(runRules(t2), "storage-nearly-full").map((f) => f.target.label)).toEqual(["local on server-a", "local on server-b"]);
   });
 
   test("certificates: the leaf warns at 30 days, the CA at 180", () => {

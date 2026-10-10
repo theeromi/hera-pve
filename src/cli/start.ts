@@ -1,19 +1,26 @@
+import { networkInterfaces } from "node:os";
+import { fileURLToPath } from "node:url";
 import { headline } from "../changes/format.ts";
+import { dataDir } from "../db/database.ts";
 import { listScans } from "../db/scans.ts";
 import { getSettings } from "../db/settings.ts";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../product.ts";
 import { SEVERITIES } from "../rules/types.ts";
 import { Scheduler } from "../scheduler.ts";
+import { buildApp } from "../server/app.ts";
+import { newSetupCode, userCount } from "../server/auth.ts";
 import { scanAndStore } from "../service.ts";
-import { connectionsOrExit, openDb } from "./common.ts";
+import { connectionsOrExit, cwd, openDb } from "./common.ts";
 
-// `pnpm start`: the long-running HERA-PVE process. For now it scans on a
-// schedule; Phase 4 adds the web UI to this same process.
+// `pnpm start`: the long-running HERA-PVE process. It scans on a schedule and
+// serves the web UI from the same database.
 
 const connections = connectionsOrExit();
 const db = openDb();
 const settings = getSettings(db);
 const intervalMinutes = Number(process.env.HERA_SCAN_INTERVAL_MINUTES ?? settings.scanIntervalMinutes);
+const host = process.env.HERA_HOST ?? "0.0.0.0";
+const port = Number(process.env.HERA_PORT ?? 8080);
 const last = listScans(db, 1)[0];
 const log = (message: string) => console.log(`${new Date().toISOString().slice(0, 19).replace("T", " ")}  ${message}`);
 
@@ -35,16 +42,49 @@ const scheduler = new Scheduler({
   onError: (err) => log(`Scan failed: ${err instanceof Error ? err.message : String(err)}`),
 });
 
+const setupCode = userCount(db) === 0 ? newSetupCode() : undefined;
+const app = buildApp({
+  db,
+  connections,
+  scheduler,
+  setupCode,
+  dataDir: dataDir(cwd),
+  staticDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
+  trustProxy: process.env.HERA_TRUST_PROXY === "1",
+});
+
+try {
+  await app.listen({ host, port });
+} catch (err) {
+  console.error(`Couldn't listen on ${host}:${port}: ${err instanceof Error ? err.message : String(err)}. Set HERA_PORT to use another port.`);
+  process.exit(1);
+}
+
 log(`${PRODUCT_NAME} ${PRODUCT_VERSION} started. Scanning every ${every(intervalMinutes)}; next scan at ${scheduler.nextRunAt().toLocaleString()}.`);
+for (const url of urls(host, port)) log(`Web UI: ${url}`);
+if (setupCode) {
+  log("First run: open the web UI to create the admin account. It asks for this one-time setup code:");
+  log(`    ${setupCode}`);
+}
 scheduler.start();
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     log("Stopping after any scan in progress…");
     await scheduler.stop();
+    await app.close();
     db.close();
     process.exit(0);
   });
+}
+
+function urls(bind: string, listenPort: number): string[] {
+  if (bind !== "0.0.0.0" && bind !== "::") return [`http://${bind}:${listenPort}`];
+  const lan = Object.values(networkInterfaces())
+    .flat()
+    .filter((i) => i && i.family === "IPv4" && !i.internal)
+    .map((i) => `http://${i!.address}:${listenPort}`);
+  return [`http://localhost:${listenPort}`, ...lan];
 }
 
 function every(minutes: number): string {

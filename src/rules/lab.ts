@@ -20,6 +20,13 @@ export interface Disk {
   bytes: number;
 }
 
+export interface PhysicalStore {
+  key: string;
+  items: Array<{ conn: ConnectionSnapshot; node: string; entry: Raw }>;
+  total: number;
+  used: number;
+}
+
 export interface StorageLocation {
   kind: "network" | "local" | "unknown";
   /** Plain-language explanation, e.g. "a directory inside OpenMediaVault (cifs)". */
@@ -103,15 +110,58 @@ export class Lab {
     );
   }
 
+  /**
+   * Physical stores. One filesystem often appears under several storage IDs (a
+   * NAS mounted as NFS on one server, CIFS on another, and behind PBS); entries
+   * reporting exactly the same size and usage are the same filesystem.
+   */
+  physicalStores(): PhysicalStore[] {
+    // Usage is sampled per storage, and PBS measures its datastore from inside its
+    // own VM, so two views of one filesystem can differ by a few MB. Size and usage
+    // within 0.01% count as the same store; local storage only matches on the same host.
+    const stores: PhysicalStore[] = [];
+    // Network storage includes a `dir` storage that lives inside a NAS mount.
+    const networked = (it: PhysicalStore["items"][number]) =>
+      it.entry.shared === 1 || this.storageLocation(it.conn, String(it.entry.storage)).kind === "network";
+    for (const item of this.storageStatus()) {
+      const total = Number(item.entry.total);
+      const used = Number(item.entry.used);
+      if (item.entry.active !== 1 || !(total > 0)) continue;
+      const store = stores.find(
+        (s) =>
+          Math.abs(s.total - total) <= total * 0.0001 &&
+          Math.abs(s.used - used) <= total * 0.0001 &&
+          s.items.some((other) => (other.conn.id === item.conn.id && other.node === item.node) || (networked(other) && networked(item))),
+      );
+      if (store) store.items.push(item);
+      else stores.push({ key: `${total}:${used}`, items: [item], total, used });
+    }
+    return stores;
+  }
+
   /** A preferred place to send backups on this connection: an enabled job's storage, else any network backup storage. */
   backupStorageHint(conn: ConnectionSnapshot, guest?: GuestSnapshot): string {
+    // A backup server must never be pointed at itself.
+    const usable = (id: unknown) => typeof id === "string" && !(guest && this.servedBy(conn, id, guest));
     const jobs = guest ? this.jobsCovering(conn, guest).enabled : [];
-    const fromJob = [...jobs, ...(conn.backupJobs ?? []).filter(isEnabled)].find((j) => typeof j.storage === "string");
+    const fromJob = [...jobs, ...(conn.backupJobs ?? []).filter(isEnabled)].find((j) => usable(j.storage));
     if (fromJob) return String(fromJob.storage);
     const network = (conn.storage.config ?? []).find(
-      (s) => String(s.content ?? "").includes("backup") && s.disable !== 1 && this.storageLocation(conn, String(s.storage)).kind === "network",
+      (s) =>
+        usable(s.storage) &&
+        String(s.content ?? "").includes("backup") &&
+        s.disable !== 1 &&
+        this.storageLocation(conn, String(s.storage)).kind === "network",
     );
     return network ? String(network.storage) : "<backup-storage>";
+  }
+
+  /** Whether this storage is a Proxmox Backup Server running as this guest. */
+  servedBy(conn: ConnectionSnapshot, storageId: string, guest: GuestSnapshot): boolean {
+    const s = this.storageConfig(conn, storageId);
+    if (s?.type !== "pbs" || typeof s.server !== "string") return false;
+    const server = s.server.toLowerCase();
+    return guestAddresses(guest).some((a) => a.ip === server) || guest.name.toLowerCase() === server.split(".")[0];
   }
 }
 
@@ -242,4 +292,23 @@ export function formatAge(seconds: number): string {
   if (days >= 1) return `${days} day${days === 1 ? "" : "s"} ago`;
   const hours = Math.floor(seconds / 3600);
   return hours >= 1 ? `${hours} hour${hours === 1 ? "" : "s"} ago` : "less than an hour ago";
+}
+
+const OSTYPE: Record<string, string> = {
+  l26: "Linux",
+  l24: "Linux 2.4",
+  win11: "Windows 11",
+  win10: "Windows 10",
+  win8: "Windows 8",
+  win7: "Windows 7",
+  wxp: "Windows XP",
+  other: "Other",
+};
+
+/** The OS as the guest agent reports it, or a readable form of the config's ostype. */
+export function guestOs(g: GuestSnapshot): string {
+  const info = g.agent?.osInfo as Raw | undefined;
+  if (info && typeof info["pretty-name"] === "string") return info["pretty-name"];
+  const ostype = typeof g.config?.ostype === "string" ? g.config.ostype : "";
+  return OSTYPE[ostype] ?? (ostype ? ostype[0]!.toUpperCase() + ostype.slice(1) : "–");
 }

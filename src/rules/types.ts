@@ -62,6 +62,8 @@ export interface RuleContext {
   thresholds: Thresholds;
   /** Scan time in Unix seconds; rules never read the wall clock. */
   now: number;
+  /** "connectionId:vmid" of guests with a purpose written in HERA-PVE. */
+  documented: Set<string>;
 }
 
 export interface Rule {

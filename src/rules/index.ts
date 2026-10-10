@@ -24,12 +24,13 @@ export const RULES: Rule[] = [
   undocumentedGuest,
 ];
 
-export function runRules(snapshot: Snapshot, thresholds: Partial<Thresholds> = {}): Finding[] {
+export function runRules(snapshot: Snapshot, thresholds: Partial<Thresholds> = {}, documented: Set<string> = new Set()): Finding[] {
   const ctx = {
     snapshot,
     lab: new Lab(snapshot),
     thresholds: { ...DEFAULT_THRESHOLDS, ...thresholds },
     now: Math.floor(Date.parse(snapshot.scannedAt) / 1000),
+    documented,
   };
   const findings = RULES.flatMap((rule) => rule.run(ctx));
   const ruleOrder = new Map(RULES.map((r, i) => [r.id, i]));

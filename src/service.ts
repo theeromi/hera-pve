@@ -2,6 +2,7 @@ import { diffScans, type ChangeSet } from "./changes/diff.ts";
 import type { ConnectionConfig } from "./config.ts";
 import type { Database } from "./db/database.ts";
 import { loadFindings, loadSnapshot, previousScan, pruneScans, saveScan, type ScanRecord } from "./db/scans.ts";
+import { documentedGuests } from "./db/notes.ts";
 import { getSettings } from "./db/settings.ts";
 import { runRules } from "./rules/index.ts";
 import type { Finding } from "./rules/types.ts";
@@ -32,7 +33,7 @@ export async function scanAndStore(
 
 export function storeSnapshot(db: Database, snapshot: Snapshot, trigger: ScanRecord["trigger"]): ScanOutcome {
   const settings = getSettings(db);
-  const findings = runRules(snapshot, settings.thresholds);
+  const findings = runRules(snapshot, settings.thresholds, documentedGuests(db));
   const record = saveScan(db, snapshot, findings, trigger);
   const changes = changesFor(db, record.id, snapshot, findings);
   const pruned = pruneScans(db, settings.retentionDays);

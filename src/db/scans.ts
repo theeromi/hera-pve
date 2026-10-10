@@ -45,6 +45,15 @@ export function saveScan(db: Database, snapshot: Snapshot, findings: Finding[], 
   });
 }
 
+/** Swaps a scan's findings, e.g. after the thresholds change. */
+export function replaceFindings(db: Database, scanId: number, findings: Finding[]): void {
+  transaction(db, () => {
+    db.prepare("DELETE FROM findings WHERE scan_id = ?").run(scanId);
+    const insert = db.prepare("INSERT INTO findings (scan_id, key, rule_id, severity, connection_id, finding) VALUES (?, ?, ?, ?, ?, ?)");
+    for (const f of findings) insert.run(scanId, f.key, f.ruleId, f.severity, f.target.connectionId, JSON.stringify(f));
+  });
+}
+
 /** Newest first. */
 export function listScans(db: Database, limit = 50): ScanRecord[] {
   const rows = db

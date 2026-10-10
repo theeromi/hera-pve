@@ -8,21 +8,11 @@ export const storageNearlyFull: Rule = {
   id: "storage-nearly-full",
   title: "Storage nearly full",
   run({ lab, thresholds }) {
-    // One physical store often appears under several storage IDs (a NAS mounted as
-    // NFS on one server, CIFS on another, and behind PBS). Entries reporting the
-    // exact same size and usage are the same filesystem, so report it once.
-    const groups = new Map<string, Array<{ conn: ConnectionSnapshot; node: string; entry: Raw }>>();
-    for (const item of lab.storageStatus()) {
-      const total = Number(item.entry.total);
-      if (item.entry.active !== 1 || !(total > 0)) continue;
-      const key = `${total}:${Number(item.entry.used)}`;
-      groups.set(key, [...(groups.get(key) ?? []), item]);
-    }
-
+    // Each physical store once, however many storage IDs point at it.
     const findings: Finding[] = [];
-    for (const items of groups.values()) {
+    for (const { items, used, total } of lab.physicalStores()) {
       const first = items[0]!;
-      const pct = (Number(first.entry.used) / Number(first.entry.total)) * 100;
+      const pct = (used / total) * 100;
       if (pct < thresholds.storageHighPct) continue;
       const names = [...new Set(items.map(({ conn, entry }) => `${entry.storage} on ${conn.name}`))];
       const ids = new Set(items.map(({ conn, entry }) => `${conn.id}:${entry.storage}`));

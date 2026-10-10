@@ -156,8 +156,8 @@ describe("diffScans", () => {
   test("redacted scans scrubbed together still line up", () => {
     const before = structuredClone(FIXTURE);
     const after = structuredClone(FIXTURE);
-    after.connections[0]!.host = "192.168.1.250";
-    before.connections[0]!.host = "192.168.1.250";
+    after.connections[0]!.host = "192.0.2.250";
+    before.connections[0]!.host = "192.0.2.250";
     const { snapshots } = scrubSnapshots([after, before], "share");
     expect(snapshots[0]!.connections[0]!.host).toBe(snapshots[1]!.connections[0]!.host);
     expect(diffScans(snapshots[1]!, snapshots[0]!, [], []).changes).toEqual([]);

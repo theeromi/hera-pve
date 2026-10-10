@@ -1,0 +1,388 @@
+import { existsSync, readFileSync } from "node:fs";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import type { ConnectionConfig } from "../config.ts";
+import type { Database } from "../db/database.ts";
+import { deleteFindingAck, documentedGuests, saveFindingAck, saveGuestNote } from "../db/notes.ts";
+import { replaceFindings } from "../db/scans.ts";
+import { getSettings, setSetting, type Settings } from "../db/settings.ts";
+import { buildRecoverySheet, recoveryMarkdown } from "../recovery/sheet.ts";
+import { buildReport } from "../report/build.ts";
+import { runRules } from "../rules/index.ts";
+import type { Scheduler } from "../scheduler.ts";
+import {
+  changePassword,
+  checkLogin,
+  createSession,
+  createUser,
+  endSession,
+  LoginLimiter,
+  passwordProblem,
+  sameCode,
+  sessionUser,
+  SESSION_DAYS,
+  userCount,
+  type User,
+} from "./auth.ts";
+import type { SessionDto, SettingsDto } from "./dto.ts";
+import { changesView, currentFindings, guestDetail, guestRows, LatestScan, overview, scansList, setupView, stores } from "./views.ts";
+
+export interface AppOptions {
+  db: Database;
+  connections: ConnectionConfig[];
+  scheduler?: Scheduler;
+  /** Built web UI (dist/web). */
+  staticDir?: string;
+  /** Required to create the first account; printed to the console at startup. */
+  setupCode?: string;
+  dataDir: string;
+  /** Trust X-Forwarded-* from a reverse proxy (Caddy, Cloudflare Tunnel). */
+  trustProxy?: boolean;
+}
+
+const COOKIE = "hera_session";
+const PUBLIC_API = new Set(["/api/session", "/api/setup", "/api/login"]);
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".json": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+declare module "fastify" {
+  interface FastifyRequest {
+    user?: User;
+  }
+}
+
+export function buildApp(options: AppOptions): FastifyInstance {
+  const { db, connections, scheduler } = options;
+  const app = Fastify({ logger: false, trustProxy: options.trustProxy ?? false, bodyLimit: 64 * 1024 });
+  const latest = new LatestScan(db);
+  const limiter = new LoginLimiter();
+  let setupCode = options.setupCode;
+
+  app.addHook("onSend", async (request, reply, payload) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Referrer-Policy", "no-referrer");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    );
+    if (request.url.startsWith("/api/")) reply.header("Cache-Control", "no-store");
+    return payload;
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    if (!request.url.startsWith("/api/")) return;
+    // Cross-site requests can't add custom headers without a CORS preflight, which
+    // this server never allows. Together with SameSite=Strict, that blocks CSRF.
+    if (request.method !== "GET" && request.method !== "HEAD" && request.headers["x-hera"] !== "1") {
+      return reply.code(403).send({ error: "Missing X-Hera header." });
+    }
+    request.user = sessionUser(db, readCookie(request, COOKIE));
+    if (!request.user && !PUBLIC_API.has(request.url.split("?")[0]!)) return reply.code(401).send({ error: "Log in first." });
+  });
+
+  app.setErrorHandler((err: Error & { statusCode?: number; validation?: unknown }, _request, reply) => {
+    const status = err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
+    if (status === 500) console.error(err);
+    reply.code(status).send({ error: status === 500 ? "Something went wrong on the server." : err.message });
+  });
+
+  // --- Session ---------------------------------------------------------------
+
+  app.get("/api/session", async (request): Promise<SessionDto> => ({
+    user: request.user ? { username: request.user.username } : null,
+    needsSetup: userCount(db) === 0,
+  }));
+
+  app.post<{ Body: { code: string; username: string; password: string } }>(
+    "/api/setup",
+    { schema: { body: credentialsSchema({ code: { type: "string", maxLength: 64 } }, ["code"]) } },
+    async (request, reply) => {
+      if (userCount(db) > 0 || !setupCode) return reply.code(409).send({ error: "HERA-PVE is already set up. Log in instead." });
+      const wait = limiter.retryAfter(request.ip);
+      if (wait) return tooMany(reply, wait);
+      if (!sameCode(request.body.code, setupCode)) {
+        limiter.fail(request.ip);
+        return reply.code(403).send({ error: "That setup code doesn't match the one shown where HERA-PVE is running." });
+      }
+      const problem = passwordProblem(request.body.password);
+      if (problem) return reply.code(400).send({ error: problem });
+      const user = await createUser(db, request.body.username.trim(), request.body.password);
+      setupCode = undefined;
+      startSession(reply, request, user);
+      return { user: { username: user.username }, needsSetup: false } satisfies SessionDto;
+    },
+  );
+
+  app.post<{ Body: { username: string; password: string } }>(
+    "/api/login",
+    { schema: { body: credentialsSchema() } },
+    async (request, reply) => {
+      const wait = limiter.retryAfter(request.ip);
+      if (wait) return tooMany(reply, wait);
+      const user = await checkLogin(db, request.body.username.trim(), request.body.password);
+      if (!user) {
+        limiter.fail(request.ip);
+        return reply.code(401).send({ error: "Wrong username or password." });
+      }
+      limiter.reset(request.ip);
+      startSession(reply, request, user);
+      return { user: { username: user.username }, needsSetup: false } satisfies SessionDto;
+    },
+  );
+
+  app.post("/api/logout", async (request, reply) => {
+    endSession(db, readCookie(request, COOKIE));
+    reply.header("Set-Cookie", `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+    return { ok: true };
+  });
+
+  app.post<{ Body: { current: string; next: string } }>(
+    "/api/account/password",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["current", "next"],
+          additionalProperties: false,
+          properties: { current: { type: "string", maxLength: 1024 }, next: { type: "string", maxLength: 1024 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const user = request.user!;
+      if (!(await checkLogin(db, user.username, request.body.current))) return reply.code(403).send({ error: "Your current password is wrong." });
+      const problem = passwordProblem(request.body.next);
+      if (problem) return reply.code(400).send({ error: problem });
+      await changePassword(db, user.id, request.body.next);
+      startSession(reply, request, user);
+      return { ok: true };
+    },
+  );
+
+  // --- Lab views --------------------------------------------------------------
+
+  app.get("/api/overview", async () =>
+    overview(db, latest.get(), { nextScanAt: scheduler?.nextRunAt() ?? null, scanning: scheduler?.running ?? false }),
+  );
+
+  app.get("/api/guests", async () => {
+    const l = latest.get();
+    return { guests: l ? guestRows(db, l) : [] };
+  });
+
+  app.get<{ Params: { conn: string; vmid: string } }>("/api/guests/:conn/:vmid", async (request, reply) => {
+    const l = latest.get();
+    const detail = l && guestDetail(db, l, request.params.conn, Number(request.params.vmid));
+    return detail ?? reply.code(404).send({ error: "No such guest in the latest scan." });
+  });
+
+  app.put<{ Params: { conn: string; vmid: string }; Body: { purpose: string; owner: string } }>(
+    "/api/guests/:conn/:vmid/notes",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["purpose", "owner"],
+          additionalProperties: false,
+          properties: { purpose: { type: "string", maxLength: 500 }, owner: { type: "string", maxLength: 200 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const l = latest.get();
+      const vmid = Number(request.params.vmid);
+      const exists = l?.lab.connections.find((c) => c.id === request.params.conn)?.guests.some((g) => g.vmid === vmid);
+      if (!exists) return reply.code(404).send({ error: "No such guest in the latest scan." });
+      return saveGuestNote(db, request.params.conn, vmid, request.body.purpose.trim(), request.body.owner.trim());
+    },
+  );
+
+  app.get<{ Params: { conn: string; vmid: string } }>("/api/guests/:conn/:vmid/recovery.md", async (request, reply) => {
+    const l = latest.get();
+    const conn = l?.lab.connections.find((c) => c.id === request.params.conn);
+    const guest = conn?.guests.find((g) => g.vmid === Number(request.params.vmid));
+    if (!l || !conn || !guest) return reply.code(404).send({ error: "No such guest in the latest scan." });
+    const detail = guestDetail(db, l, conn.id, guest.vmid)!;
+    const sheet = buildRecoverySheet(l.lab, conn, guest, { purpose: detail.purpose, owner: detail.owner, updatedAt: "" });
+    return download(reply, `recovery-${conn.name}-${guest.vmid}.md`, recoveryMarkdown(sheet));
+  });
+
+  app.get("/api/findings", async () => {
+    const l = latest.get();
+    return { scan: l?.record.startedAt ?? null, findings: l ? currentFindings(db, l) : [] };
+  });
+
+  app.put<{ Body: { key: string; kind: "mute" | "ack"; days: number | null; note: string } }>(
+    "/api/acks",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["key", "kind", "days", "note"],
+          additionalProperties: false,
+          properties: {
+            key: { type: "string", minLength: 1, maxLength: 300 },
+            kind: { type: "string", enum: ["mute", "ack"] },
+            days: { type: ["integer", "null"], minimum: 1, maximum: 3650 },
+            note: { type: "string", maxLength: 500 },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const { key, kind, days, note } = request.body;
+      const until = days === null ? null : new Date(Date.now() + days * 86_400_000).toISOString();
+      return saveFindingAck(db, key, kind, until, note.trim());
+    },
+  );
+
+  app.delete<{ Querystring: { key: string } }>("/api/acks", async (request) => {
+    deleteFindingAck(db, String(request.query.key ?? ""));
+    return { ok: true };
+  });
+
+  app.get("/api/storage", async () => {
+    const l = latest.get();
+    return { stores: l ? stores(l.lab) : [] };
+  });
+
+  app.get("/api/scans", async () => scansList(db));
+
+  app.get<{ Params: { id: string } }>("/api/changes/:id", async (request, reply) => {
+    const id = request.params.id === "latest" ? latest.get()?.record.id : Number(request.params.id);
+    const view = id !== undefined && Number.isInteger(id) ? changesView(db, id) : undefined;
+    return view ?? reply.code(404).send({ error: "No such scan." });
+  });
+
+  app.post("/api/scans", async (_request, reply) => {
+    if (!scheduler) return reply.code(503).send({ error: "Scanning isn't available in this process." });
+    if (!scheduler.runNow()) return reply.code(409).send({ error: "A scan is already running." });
+    return reply.code(202).send({ started: true });
+  });
+
+  app.get("/api/connections", async () => setupView(connections, latest.get(), options.dataDir));
+
+  app.get("/api/settings", async (request): Promise<SettingsDto> => ({ settings: getSettings(db), username: request.user!.username }));
+
+  app.put<{ Body: Settings }>("/api/settings", { schema: { body: settingsSchema } }, async (request, reply) => {
+    const next = request.body;
+    if (next.thresholds.storageCriticalPct <= next.thresholds.storageHighPct) {
+      return reply.code(400).send({ error: "The critical storage threshold must be higher than the high one." });
+    }
+    const before = getSettings(db);
+    for (const key of ["scanIntervalMinutes", "retentionDays", "backupHistoryDays", "thresholds"] as const) setSetting(db, key, next[key]);
+    if (scheduler && next.scanIntervalMinutes !== before.scanIntervalMinutes) scheduler.intervalMinutes = next.scanIntervalMinutes;
+    // New thresholds apply to the latest scan straight away rather than at the next scan.
+    const l = latest.get();
+    if (l && JSON.stringify(next.thresholds) !== JSON.stringify(before.thresholds)) {
+      replaceFindings(db, l.record.id, runRules(l.snapshot, next.thresholds, documentedGuests(db)));
+      l.findings = runRules(l.snapshot, next.thresholds, documentedGuests(db));
+    }
+    return { settings: getSettings(db), username: request.user!.username } satisfies SettingsDto;
+  });
+
+  app.get<{ Querystring: { redact?: string } }>("/api/report.md", async (request, reply) => {
+    const l = latest.get();
+    if (!l) return reply.code(404).send({ error: "No scans yet." });
+    const redact = request.query.redact === "1";
+    const { markdown } = buildReport(db, l.snapshot, { scanId: l.record.id, redact });
+    return download(reply, `hera-pve-report-${l.record.startedAt.slice(0, 10)}${redact ? "-redacted" : ""}.md`, markdown);
+  });
+
+  app.all("/api/*", async (_request, reply) => reply.code(404).send({ error: "Not found." }));
+
+  // --- The web UI -------------------------------------------------------------
+
+  const root = options.staticDir;
+  app.setNotFoundHandler(async (request, reply) => {
+    if (request.method !== "GET" && request.method !== "HEAD") return reply.code(404).send({ error: "Not found." });
+    if (!root || !existsSync(join(root, "index.html"))) {
+      return reply.type("text/plain; charset=utf-8").send("The web UI hasn't been built yet. Run `pnpm build`, then restart.");
+    }
+    let urlPath: string;
+    try {
+      urlPath = decodeURIComponent(request.url.split("?")[0]!);
+    } catch {
+      return reply.code(400).send("Bad URL.");
+    }
+    const path = normalize(join(root, urlPath));
+    const inside = path.startsWith(resolve(root) + sep);
+    const file = inside && extname(path) && existsSync(path) ? path : join(root, "index.html");
+    if (file !== join(root, "index.html") && file.includes(`${sep}assets${sep}`)) reply.header("Cache-Control", "public, max-age=31536000, immutable");
+    return reply.type(MIME[extname(file)] ?? "application/octet-stream").send(readFileSync(file));
+  });
+
+  function startSession(reply: FastifyReply, request: FastifyRequest, user: User): void {
+    const token = createSession(db, user.id);
+    const secure = request.protocol === "https" ? "; Secure" : "";
+    reply.header("Set-Cookie", `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_DAYS * 86_400}${secure}`);
+  }
+
+  return app;
+}
+
+function readCookie(request: FastifyRequest, name: string): string | undefined {
+  for (const part of (request.headers.cookie ?? "").split(";")) {
+    const [key, ...value] = part.trim().split("=");
+    if (key === name) return value.join("=");
+  }
+  return undefined;
+}
+
+function tooMany(reply: FastifyReply, seconds: number) {
+  reply.header("Retry-After", String(seconds));
+  return reply.code(429).send({ error: `Too many attempts. Try again in ${Math.ceil(seconds / 60)} minute(s).` });
+}
+
+function download(reply: FastifyReply, filename: string, body: string) {
+  reply.header("Content-Disposition", `attachment; filename="${filename.replace(/[^\w.-]/g, "_")}"`);
+  return reply.type("text/markdown; charset=utf-8").send(body);
+}
+
+function credentialsSchema(extra: Record<string, object> = {}, extraRequired: string[] = []) {
+  return {
+    type: "object",
+    required: ["username", "password", ...extraRequired],
+    additionalProperties: false,
+    properties: {
+      username: { type: "string", minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9._@-]+$" },
+      password: { type: "string", maxLength: 1024 },
+      ...extra,
+    },
+  };
+}
+
+const int = (minimum: number, maximum: number) => ({ type: "integer", minimum, maximum });
+const settingsSchema = {
+  type: "object",
+  required: ["scanIntervalMinutes", "retentionDays", "backupHistoryDays", "thresholds"],
+  additionalProperties: false,
+  properties: {
+    scanIntervalMinutes: int(15, 10_080),
+    retentionDays: int(7, 3650),
+    backupHistoryDays: int(7, 365),
+    thresholds: {
+      type: "object",
+      required: ["backupMaxAgeDays", "storageHighPct", "storageCriticalPct", "snapshotMaxAgeDays", "certWarnDays", "caWarnDays"],
+      additionalProperties: false,
+      properties: {
+        backupMaxAgeDays: int(1, 365),
+        storageHighPct: int(50, 99),
+        storageCriticalPct: int(51, 100),
+        snapshotMaxAgeDays: int(1, 3650),
+        certWarnDays: int(1, 365),
+        caWarnDays: int(1, 3650),
+      },
+    },
+  },
+};

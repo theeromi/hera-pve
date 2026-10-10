@@ -164,11 +164,11 @@ export const stoppedGuestUsingDisk: Rule = {
 export const undocumentedGuest: Rule = {
   id: "undocumented-guest",
   title: "Undocumented guest",
-  run({ lab }) {
+  run({ lab, documented }) {
     return lab.connections.flatMap((conn) =>
       lab.guests(conn).flatMap((guest) => {
         const notes = typeof guest.config?.description === "string" ? guest.config.description.trim() : "";
-        if (!guest.config || notes !== "") return [];
+        if (!guest.config || notes !== "" || documented.has(`${conn.id}:${guest.vmid}`)) return [];
         return [
           makeFinding(this, "low", guestTarget(conn, guest), {
             summary: "Has no notes saying what it's for.",
