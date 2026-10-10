@@ -1,0 +1,21 @@
+{
+  "name": "hera-pve",
+  "version": "0.0.0",
+  "private": true,
+  "description": "HERA-PVE: read-only Proxmox VE audit: inventory, findings with fixes, recovery sheets",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@10.33.4",
+  "scripts": {
+    "scan": "node --env-file-if-exists=.env src/cli/scan.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2",
+    "vitest": "5.0.3"
+  }
+}

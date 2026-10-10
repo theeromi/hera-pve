@@ -1,0 +1,24 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Secrets: never commit. .env.example is the template.
+.env
+.env.*
+*.pem
+!.env.example
+
+# Scan output and app data contain real lab details (IPs, MACs, names, VM notes)
+snapshots/
+data/
+*.sqlite
+*.sqlite-*
+*.db
+
+# OS / editor
+.DS_Store
+._*
+.vscode/
+.idea/
+*.log
