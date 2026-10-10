@@ -1,0 +1,94 @@
+import type { AccessEntry, AccessGroup } from "./collect/access.ts";
+import type { ParsedBackup } from "./collect/vzdump-log.ts";
+
+// Raw Proxmox responses are kept as returned (typed loosely) so later rules can
+// run against old snapshots without re-scanning.
+export type Raw = Record<string, unknown>;
+
+export interface Snapshot {
+  schemaVersion: 1;
+  tool: { name: string; version: string };
+  scannedAt: string;
+  finishedAt: string;
+  connections: ConnectionSnapshot[];
+}
+
+export interface ScanError {
+  path: string;
+  status: number;
+  message: string;
+}
+
+export interface ConnectionSnapshot {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  tlsMode: "system" | "ca" | "fingerprint";
+  /** "failed" means preflight stopped the scan (unreachable, bad token, not read-only). */
+  status: "ok" | "failed";
+  failure?: string;
+  pveVersion: string | null;
+  /** null for a standalone node. */
+  clusterName: string | null;
+  token: { id: string; privsep: number | null; privileges: string[] };
+  access: Record<AccessGroup, AccessEntry> | null;
+  warnings: string[];
+  nodes: NodeSnapshot[];
+  guests: GuestSnapshot[];
+  storage: { config: Raw[] | null; byNode: Array<{ node: string; entries: Raw[] | null }> };
+  backups: Array<ParsedBackup & { connectionId: string }>;
+  backupJobs: Raw[] | null;
+  notBackedUp: Raw[] | null;
+  vzdumpTasks: VzdumpTask[];
+  errors: ScanError[];
+}
+
+export interface NodeSnapshot {
+  name: string;
+  online: boolean;
+  status: Raw | null;
+  certificates: Raw[] | null;
+}
+
+export interface GuestSnapshot {
+  connectionId: string;
+  vmid: number;
+  type: "qemu" | "lxc";
+  node: string;
+  name: string;
+  status: string;
+  template: boolean;
+  /** The guest's /cluster/resources entry. */
+  resource: Raw;
+  config: Raw | null;
+  /** Real snapshots only; Proxmox's "current" pseudo-entry is dropped. */
+  snapshots: Raw[] | null;
+  agent?: AgentData;
+  interfaces?: InterfacesData;
+}
+
+export interface AgentData {
+  status: "ok" | "skipped" | "not-responding" | "forbidden" | "error";
+  reason?: string;
+  networkInterfaces?: unknown;
+  osInfo?: unknown;
+}
+
+export interface InterfacesData {
+  status: "ok" | "skipped" | "unsupported" | "forbidden" | "error";
+  reason?: string;
+  data?: Raw[];
+}
+
+export interface VzdumpTask {
+  node: string;
+  upid: string;
+  starttime: number;
+  endtime: number | null;
+  status: string | null;
+  /** Guest id for single-guest runs; empty for jobs covering several guests. */
+  id: string;
+  user: string;
+  log: string[] | null;
+}
