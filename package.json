@@ -9,9 +9,13 @@
   },
   "packageManager": "pnpm@10.33.4",
   "scripts": {
+    "start": "node --env-file-if-exists=.env src/cli/start.ts",
     "scan": "node --env-file-if-exists=.env src/cli/scan.ts",
-    "report": "node src/cli/report.ts",
-    "scrub": "node src/cli/scrub.ts",
+    "report": "node --env-file-if-exists=.env src/cli/report.ts",
+    "changes": "node --env-file-if-exists=.env src/cli/changes.ts",
+    "scans": "node --env-file-if-exists=.env src/cli/scans.ts",
+    "import-json": "node --env-file-if-exists=.env src/cli/import.ts",
+    "scrub": "node --env-file-if-exists=.env src/cli/scrub.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

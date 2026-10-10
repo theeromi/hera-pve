@@ -1,3 +1,5 @@
+import type { ChangeSet } from "../changes/diff.ts";
+import { formatChangesMarkdown } from "../changes/format.ts";
 import { ACCESS_GROUPS, ACCESS_LABELS } from "../collect/access.ts";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../product.ts";
 import { formatBytes, formatDate, guestAddresses, guestDisks, Lab } from "../rules/lab.ts";
@@ -9,6 +11,8 @@ const SEVERITY_LABEL: Record<Severity, string> = { critical: "Critical", high: "
 export interface ReportOptions {
   /** Shown in the header when the snapshot was redacted before rendering. */
   redacted?: boolean;
+  /** Compared with the previous scan, when there is one. */
+  changes?: ChangeSet;
 }
 
 export function renderMarkdown(snapshot: Snapshot, findings: Finding[], options: ReportOptions = {}): string {
@@ -30,6 +34,7 @@ export function renderMarkdown(snapshot: Snapshot, findings: Finding[], options:
   );
 
   out.push(...serversTable(lab, findings));
+  if (options.changes) out.push(...formatChangesMarkdown(options.changes));
   for (const failed of snapshot.connections.filter((c) => c.status === "failed")) {
     out.push(`> **${failed.name} (${failed.host}) wasn't scanned:** ${(failed.failure ?? "").split("\n")[0]}`, "");
   }

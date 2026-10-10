@@ -38,13 +38,25 @@ const IPV4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g;
 const IPV6 = /(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Za-z:])/g;
 
 export function scrubSnapshot(input: Snapshot, level: ScrubLevel): ScrubResult {
+  const { snapshots, leaks } = scrubSnapshots([input], level);
+  return { snapshot: snapshots[0]!, leaks };
+}
+
+/**
+ * Scrubs several snapshots with one shared mapping, so they can still be
+ * compared: the same IP or name gets the same fake in every one of them.
+ */
+export function scrubSnapshots(inputs: Snapshot[], level: ScrubLevel): { snapshots: Snapshot[]; leaks: string[] } {
   const scrubber = new Scrubber(level);
-  scrubber.learn(input);
-  const snapshot = scrubber.walk(structuredClone(input)) as Snapshot;
-  if (level === "fixture") {
-    for (const conn of snapshot.connections) for (const task of conn.vzdumpTasks) task.log = [];
-  }
-  return { snapshot, leaks: scrubber.findLeaks(JSON.stringify(snapshot)) };
+  for (const input of inputs) scrubber.learn(input);
+  const snapshots = inputs.map((input) => {
+    const snapshot = scrubber.walk(structuredClone(input)) as Snapshot;
+    if (level === "fixture") {
+      for (const conn of snapshot.connections) for (const task of conn.vzdumpTasks) task.log = [];
+    }
+    return snapshot;
+  });
+  return { snapshots, leaks: [...new Set(snapshots.flatMap((s) => scrubber.findLeaks(JSON.stringify(s))))] };
 }
 
 class Scrubber {
@@ -57,6 +69,7 @@ class Scrubber {
   readonly #originals = new Set<string>();
   /** Every object key in the snapshot: Proxmox vocabulary, never identifying. */
   readonly #keys = new Set<string>();
+  readonly #counters = { server: 0, node: 0, store: 0, datastore: 0, guest: 0 };
 
   constructor(level: ScrubLevel) {
     this.#level = level;
@@ -80,28 +93,28 @@ class Scrubber {
     for (const domain of domains) for (const word of domain.split(".")) this.#word(word);
     if (!fixture) return;
 
-    snapshot.connections.forEach((conn, i) => this.#token(conn.name, `server-${String.fromCharCode(97 + i)}`));
-    let nodeN = 0;
-    let storeN = 0;
-    let dsN = 0;
-    let guestN = 0;
+    for (const conn of snapshot.connections) {
+      if (!this.#tokens.has(conn.name.toLowerCase()) && !ALREADY_FAKE_NAME.test(conn.name)) {
+        this.#token(conn.name, `server-${String.fromCharCode(97 + this.#counters.server++)}`);
+      }
+    }
     for (const conn of snapshot.connections) {
       if (conn.clusterName) this.#token(conn.clusterName, `cluster-${conn.id}`);
-      for (const node of conn.nodes) if (node.name !== "pve") this.#token(node.name, `node-${++nodeN}`);
+      for (const node of conn.nodes) if (node.name !== "pve") this.#token(node.name, `node-${++this.#counters.node}`);
       for (const s of conn.storage.config ?? []) {
         const id = String(s.storage);
-        if (!DEFAULT_STORAGE.has(id) && !this.#tokens.has(id.toLowerCase())) this.#token(id, `store-${++storeN}`);
+        if (!DEFAULT_STORAGE.has(id) && !this.#tokens.has(id.toLowerCase())) this.#token(id, `store-${++this.#counters.store}`);
         for (const key of ["datastore", "namespace"]) {
-          if (typeof s[key] === "string" && s[key] && !this.#tokens.has(String(s[key]).toLowerCase())) this.#token(String(s[key]), `datastore-${++dsN}`);
+          if (typeof s[key] === "string" && s[key] && !this.#tokens.has(String(s[key]).toLowerCase())) this.#token(String(s[key]), `datastore-${++this.#counters.datastore}`);
         }
-        if (typeof s.server === "string" && !isIP(s.server)) this.#token(s.server, `pbs-${dsN}.example.internal`);
+        if (typeof s.server === "string" && !isIP(s.server)) this.#token(s.server, `pbs-${this.#counters.datastore}.example.internal`);
         // Mount paths and exports often name the services stored there.
         for (const key of ["path", "export", "share", "is_mountpoint"]) {
           if (typeof s[key] === "string") for (const segment of String(s[key]).split("/")) this.#word(segment);
         }
       }
       const names = new Set([...conn.guests.map((g) => g.name), ...conn.backups.map((b) => b.guestName ?? "")]);
-      for (const name of names) if (name && !ALREADY_FAKE_NAME.test(name) && !this.#names.has(name)) this.#names.set(name, `guest-${String(++guestN).padStart(2, "0")}`);
+      for (const name of names) if (name && !ALREADY_FAKE_NAME.test(name) && !this.#names.has(name)) this.#names.set(name, `guest-${String(++this.#counters.guest).padStart(2, "0")}`);
     }
     for (const original of [...this.#tokens.keys()]) for (const word of original.split(/[-_.\s/]+/)) this.#word(word);
     // Guest names also turn up in ISO filenames, snapshot names, paths and job comments.
