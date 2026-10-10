@@ -1,0 +1,132 @@
+import type { FindingDto, GuestRow, OverviewDto } from "../../../src/server/dto.ts";
+import { useApi } from "../api.ts";
+import { CommandBlock, ErrorBox, Loading, SeverityChip } from "../components/ui.tsx";
+import { bytes, dateTime, day, SEVERITIES } from "../format.ts";
+import { Link } from "../router.tsx";
+
+/** The whole report on one page, laid out for paper or Save as PDF. */
+export function ReportPrint() {
+  const overview = useApi<OverviewDto>("/overview");
+  const findings = useApi<{ findings: FindingDto[] }>("/findings");
+  const guests = useApi<{ guests: GuestRow[] }>("/guests");
+  const error = overview.error ?? findings.error ?? guests.error;
+  if (error) return <ErrorBox message={error} />;
+  if (!overview.data || !findings.data || !guests.data) return <Loading />;
+  const o = overview.data;
+  const open = findings.data.findings.filter((f) => !f.muted);
+
+  return (
+    <div className="print-page print-report">
+      <div className="print-toolbar no-print">
+        <Link to="/settings">← Back</Link>
+        <button type="button" className="btn btn-primary" onClick={() => window.print()}>
+          Print or save as PDF
+        </button>
+      </div>
+      <h1>HERA-PVE report</h1>
+      <p className="muted">
+        {o.scan ? `Scanned ${dateTime(o.scan.startedAt)}` : "No scan yet"} · {o.counts.servers} servers · {o.counts.vms + o.counts.containers} guests ·{" "}
+        {SEVERITIES.map((s) => `${o.findings[s]} ${s}`).join(", ")}
+        {o.muted ? ` · ${o.muted} muted, not shown` : ""}
+      </p>
+
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Server</th>
+            <th>Address</th>
+            <th>Proxmox</th>
+            <th>Backed up ≤ 7 days</th>
+            <th>Findings</th>
+          </tr>
+        </thead>
+        <tbody>
+          {o.servers.map((s) => (
+            <tr key={s.id}>
+              <td>{s.name}</td>
+              <td className="mono">{s.host}</td>
+              <td>{s.status === "failed" ? "not scanned" : s.pveVersion}</td>
+              <td>
+                {s.backedUpRecently} of {s.guests}
+              </td>
+              <td>{SEVERITIES.filter((sev) => s.findings[sev]).map((sev) => `${s.findings[sev]} ${sev}`).join(", ") || "none"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {SEVERITIES.filter((s) => open.some((f) => f.severity === s)).map((s) => (
+        <section key={s}>
+          <h2 className={`sev-text-${s}`}>
+            {s[0]!.toUpperCase() + s.slice(1)} ({open.filter((f) => f.severity === s).length})
+          </h2>
+          {open
+            .filter((f) => f.severity === s)
+            .map((f) => (
+              <article key={f.key} className="print-finding">
+                <h3>
+                  <SeverityChip severity={f.severity} /> {f.ruleTitle} · {f.target.connectionName} · {f.target.label}
+                </h3>
+                <p>{f.summary}</p>
+                <p className="muted small">
+                  <em>Why it matters:</em> {f.why}
+                </p>
+                {f.details.length ? (
+                  <ul className="small">
+                    {f.details.map((d) => (
+                      <li key={d}>{d}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                {f.fix.steps.length ? (
+                  <ol className="small">
+                    {f.fix.steps.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ol>
+                ) : null}
+                {f.fix.commands.map((c) => (
+                  <CommandBlock key={c.where + c.lines.join()} where={c.where} lines={c.lines} />
+                ))}
+              </article>
+            ))}
+        </section>
+      ))}
+
+      <h2>Inventory</h2>
+      <table className="table small">
+        <thead>
+          <tr>
+            <th>Guest</th>
+            <th>Server / node</th>
+            <th>Status</th>
+            <th>IP</th>
+            <th>OS</th>
+            <th>CPU / RAM / disk</th>
+            <th>Last backup</th>
+          </tr>
+        </thead>
+        <tbody>
+          {guests.data.guests.map((g) => (
+            <tr key={`${g.connectionId}:${g.vmid}`}>
+              <td>
+                {g.type === "qemu" ? "VM" : "CT"} {g.vmid} {g.name}
+              </td>
+              <td>
+                {g.connectionName} / {g.node}
+              </td>
+              <td>{g.status}</td>
+              <td className="mono">{g.ips.slice(0, 2).join(", ") || "–"}</td>
+              <td>{g.os}</td>
+              <td className="nowrap">
+                {g.vcpu} · {bytes(g.memBytes)} · {bytes(g.diskBytes)}
+              </td>
+              <td>{g.lastBackup ? `${day(g.lastBackup.at)} → ${g.lastBackup.storage ?? "dumpdir"}` : "none found"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">Generated by HERA-PVE, read-only. Nothing in your lab was changed.</p>
+    </div>
+  );
+}

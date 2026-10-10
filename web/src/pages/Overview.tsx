@@ -29,6 +29,19 @@ export function Overview() {
   };
 
   const guests = data.counts.vms + data.counts.containers;
+  if (!data.scan && data.counts.servers === 0) {
+    return (
+      <>
+        <PageHeader title="Welcome to HERA-PVE" subtitle="It watches your Proxmox servers with a read-only token and tells you what to fix." />
+        <Card title="Add your first Proxmox server">
+          <p>It takes a couple of minutes: create a read-only token on the server, paste it in, confirm the certificate, and you're done. The first scan runs right after.</p>
+          <Link to="/setup" className="btn btn-primary">
+            Add a server
+          </Link>
+        </Card>
+      </>
+    );
+  }
   return (
     <>
       <PageHeader

@@ -1,0 +1,32 @@
+# HERA-PVE. Start with `docker compose up -d`, then open http://<this-host>:8080.
+# The first-run setup code is in `docker compose logs hera-pve`.
+
+services:
+  hera-pve:
+    build: .
+    image: hera-pve:latest
+    container_name: hera-pve
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Scans run at 00:00, 06:00, 12:00 and 18:00 in this time zone.
+      TZ: "America/Toronto"
+      # Optional: keep the key that encrypts Proxmox tokens outside the data volume.
+      # Generate one with `openssl rand -hex 32`. Without it, a key file is created in /data.
+      # HERA_SECRET_KEY: ""
+      # Set to "1" when a reverse proxy (Caddy, Cloudflare Tunnel) sits in front.
+      # HERA_TRUST_PROXY: "1"
+    volumes:
+      - hera-data:/data
+    # Nothing but /data is writable, and the process can't gain privileges.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  hera-data:

@@ -68,6 +68,23 @@ const MIGRATIONS: string[] = [
     expires_at TEXT NOT NULL
   );
   `,
+  `
+  -- Servers added in the UI. Servers configured in .env aren't stored here.
+  CREATE TABLE connections (
+    id             TEXT PRIMARY KEY,
+    name           TEXT NOT NULL,
+    host           TEXT NOT NULL,
+    port           INTEGER NOT NULL,
+    token_id       TEXT NOT NULL,
+    token_secret   TEXT NOT NULL, -- encrypted, see src/secrets.ts
+    tls_mode       TEXT NOT NULL CHECK (tls_mode IN ('system', 'ca', 'fingerprint')),
+    ca_pem         TEXT,
+    tls_servername TEXT,
+    fingerprint    TEXT,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+  );
+  `,
 ];
 
 export type Database = DatabaseSync;

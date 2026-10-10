@@ -1,7 +1,7 @@
 import { X509Certificate } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { headline } from "../changes/format.ts";
 import type { ConnectionConfig } from "../config.ts";
+import type { KnownConnection } from "../connections.ts";
 import type { Database } from "../db/database.ts";
 import { findingAcks, guestNotes, noteKey } from "../db/notes.ts";
 import { getScan, listScans, loadFindings, loadSnapshot, type ScanRecord } from "../db/scans.ts";
@@ -245,14 +245,17 @@ export function changesView(db: Database, scanId: number): ChangesDto | undefine
   return { scan: scanInfo(record), previous: previous ? scanInfo(previous) : null, changes, headline: changes ? headline(changes) : null };
 }
 
-export function setupView(connections: ConnectionConfig[], latest: Latest | undefined, dataDir: string): SetupDto {
+export function setupView(known: KnownConnection[], latest: Latest | undefined, dataDir: string, envProblems: string[] = []): SetupDto {
   return {
     dataDir,
+    envProblems,
     lastScanAt: latest?.record.startedAt ?? null,
-    connections: connections.map((conn) => {
+    connections: known.map(({ config: conn, problem }) => {
       const scanned = latest?.snapshot.connections.find((c) => c.id === conn.id);
       return {
         id: conn.id,
+        source: conn.source ?? "env",
+        problem,
         name: scanned?.name ?? conn.name ?? conn.id,
         host: conn.host,
         port: conn.port,
@@ -277,17 +280,17 @@ export function setupView(connections: ConnectionConfig[], latest: Latest | unde
 function tlsInfo(conn: ConnectionConfig): SetupDto["connections"][number]["tls"] {
   if (conn.tls.mode !== "ca") return { mode: conn.tls.mode, servername: conn.tls.mode === "system" ? conn.tls.servername : undefined };
   try {
-    const cert = new X509Certificate(readFileSync(conn.tls.caFile));
+    const cert = new X509Certificate(conn.tls.ca);
     return {
       mode: "ca",
-      caFile: conn.tls.caFile.split("/").at(-1),
+      caFile: conn.tls.caFile?.split("/").at(-1),
       caSubject: cert.subject.replaceAll("\n", ", "),
       caExpires: new Date(cert.validTo).toISOString(),
       caFingerprint: cert.fingerprint256,
       servername: conn.tls.servername,
     };
   } catch {
-    return { mode: "ca", caFile: conn.tls.caFile.split("/").at(-1), servername: conn.tls.servername };
+    return { mode: "ca", caFile: conn.tls.caFile?.split("/").at(-1), servername: conn.tls.servername };
   }
 }
 

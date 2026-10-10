@@ -1,0 +1,15 @@
+.git
+.DS_Store
+node_modules
+dist
+coverage
+test
+docs
+
+# Your lab's data and secrets never go into an image.
+data
+snapshots
+reports
+.env
+.env.*
+*.pem

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { Settings as SettingsShape, SettingsDto } from "../../../src/server/dto.ts";
 import { api, useApi } from "../api.ts";
 import { Card, ErrorBox, Loading, PageHeader } from "../components/ui.tsx";
+import { Link } from "../router.tsx";
 
 const INTERVALS = [60, 120, 180, 360, 720, 1440];
 const THRESHOLDS: Array<{ key: keyof SettingsShape["thresholds"]; label: string; unit: string }> = [
@@ -97,7 +98,12 @@ export function Settings() {
                 Download redacted report
               </a>
             </div>
-            <p className="muted small">For PDF, open a guest's recovery sheet print view and choose Save as PDF.</p>
+            <p className="muted small">For a PDF, open the print view and choose Save as PDF. Each guest's recovery sheet has its own print view too.</p>
+            <div className="row">
+              <Link to="/report" className="btn">
+                Print view of the full report
+              </Link>
+            </div>
           </Card>
         </div>
       </div>

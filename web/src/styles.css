@@ -802,11 +802,54 @@ ul.plain li {
   font-weight: 500;
 }
 
+/* Add server */
+.wizard h3 {
+  margin-top: 18px;
+}
+.wizard h3:first-child {
+  margin-top: 0;
+}
+.fingerprint {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  word-break: break-all;
+  font-size: 13px;
+  margin: 8px 0;
+}
+.notice {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  margin-bottom: 18px;
+}
+.card-foot {
+  margin-top: 12px;
+}
+
 /* Print view */
 .print-page {
   max-width: 820px;
   margin: 0 auto;
   padding: 24px 16px 60px;
+}
+.print-report h2 {
+  margin-top: 24px;
+}
+.print-finding {
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+  break-inside: avoid;
+}
+.print-finding h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
 }
 .print-toolbar {
   display: flex;

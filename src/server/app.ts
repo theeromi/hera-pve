@@ -1,7 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import type { ConnectionConfig } from "../config.ts";
+import { parseHost, tokenProblems } from "../config.ts";
+import type { KnownConnection } from "../connections.ts";
+import { deleteConnection, renameConnection, saveConnection } from "../db/connections.ts";
+import type { SecretBox } from "../secrets.ts";
+import { probeCertificate, testConnection } from "./connect.ts";
 import type { Database } from "../db/database.ts";
 import { deleteFindingAck, documentedGuests, saveFindingAck, saveGuestNote } from "../db/notes.ts";
 import { replaceFindings } from "../db/scans.ts";
@@ -29,7 +33,11 @@ import { changesView, currentFindings, guestDetail, guestRows, LatestScan, overv
 
 export interface AppOptions {
   db: Database;
-  connections: ConnectionConfig[];
+  /** Every known server, read fresh on each call. */
+  connections: () => KnownConnection[];
+  /** Encrypts token secrets for servers added in the Setup screen. */
+  secretBox?: SecretBox;
+  envProblems?: string[];
   scheduler?: Scheduler;
   /** Built web UI (dist/web). */
   staticDir?: string;
@@ -270,7 +278,85 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return reply.code(202).send({ started: true });
   });
 
-  app.get("/api/connections", async () => setupView(connections, latest.get(), options.dataDir));
+  app.get("/api/connections", async () => setupView(connections(), latest.get(), options.dataDir, options.envProblems));
+
+  const addressSchema = { type: "string", minLength: 1, maxLength: 255, pattern: "^[A-Za-z0-9.:\\[\\]-]+$" };
+  const parseAddress = (address: string) => parseHost(address.trim());
+
+  app.post<{ Body: { address: string } }>(
+    "/api/connections/probe",
+    { schema: { body: { type: "object", required: ["address"], additionalProperties: false, properties: { address: addressSchema } } } },
+    async (request, reply) => {
+      const target = parseAddress(request.body.address);
+      if (!target) return reply.code(400).send({ error: "Use a host name or IP, optionally with :port." });
+      try {
+        return await probeCertificate(target.host, target.port);
+      } catch (err) {
+        return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+  );
+
+  const connectionBody = {
+    type: "object",
+    required: ["address", "tokenId", "tokenSecret"],
+    additionalProperties: false,
+    properties: {
+      name: { type: "string", maxLength: 80 },
+      address: addressSchema,
+      tokenId: { type: "string", minLength: 1, maxLength: 200 },
+      tokenSecret: { type: "string", minLength: 1, maxLength: 200 },
+      fingerprint: { type: "string", maxLength: 200 },
+    },
+  };
+  type ConnectionBody = { name?: string; address: string; tokenId: string; tokenSecret: string; fingerprint?: string };
+
+  async function runTest(body: ConnectionBody) {
+    const target = parseAddress(body.address);
+    if (!target) return { status: 400, result: { ok: false as const, error: "Use a host name or IP, optionally with :port." } };
+    const problems = tokenProblems(body.tokenId.trim(), body.tokenSecret.trim());
+    if (problems.length) return { status: 400, result: { ok: false as const, error: problems.join(" ") } };
+    const result = await testConnection({ ...target, tokenId: body.tokenId.trim(), tokenSecret: body.tokenSecret.trim(), fingerprint: body.fingerprint });
+    return { status: result.ok ? 200 : 422, result, target };
+  }
+
+  app.post<{ Body: ConnectionBody }>("/api/connections/test", { schema: { body: connectionBody } }, async (request, reply) => {
+    const { status, result } = await runTest(request.body);
+    if (!result.ok) return reply.code(status).send(result);
+    const { tls: _trust, ...rest } = result;
+    return rest;
+  });
+
+  app.post<{ Body: ConnectionBody }>("/api/connections", { schema: { body: connectionBody } }, async (request, reply) => {
+    if (!options.secretBox) return reply.code(503).send({ error: "Adding servers isn't available in this process." });
+    // Tested again here, server-side: the trust that gets saved never comes from the browser.
+    const { status, result, target } = await runTest(request.body);
+    if (!result.ok || !target) return reply.code(status).send(result);
+    const duplicate = connections().find((k) => k.config.host === target.host && k.config.port === target.port);
+    if (duplicate) return reply.code(409).send({ ok: false, error: `${target.host}:${target.port} is already added as "${duplicate.config.name ?? duplicate.config.id}".` });
+    const saved = saveConnection(db, options.secretBox, {
+      name: request.body.name?.trim() || result.suggestedName,
+      host: target.host,
+      port: target.port,
+      tokenId: request.body.tokenId.trim(),
+      tokenSecret: request.body.tokenSecret.trim(),
+      tls: result.tls,
+    });
+    // Scan straight away, so a new server shows up in minutes, not at the next scheduled slot.
+    const scanning = scheduler?.runNow() ?? false;
+    return { ok: true, id: saved.id, name: saved.name, scanning };
+  });
+
+  app.put<{ Params: { id: string }; Body: { name: string } }>(
+    "/api/connections/:id",
+    { schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: { type: "string", minLength: 1, maxLength: 80 } } } } },
+    async (request, reply) =>
+      renameConnection(db, request.params.id, request.body.name.trim()) ? { ok: true } : reply.code(404).send({ error: "Only servers added here can be renamed; .env servers use PVEn_NAME." }),
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/connections/:id", async (request, reply) =>
+    deleteConnection(db, request.params.id) ? { ok: true } : reply.code(404).send({ error: "Only servers added here can be removed; edit .env for the others." }),
+  );
 
   app.get("/api/settings", async (request): Promise<SettingsDto> => ({ settings: getSettings(db), username: request.user!.username }));
 

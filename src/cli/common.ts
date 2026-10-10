@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ConfigError, loadConnections, type ConnectionConfig } from "../config.ts";
+import { connectionRegistry, envConnections, type KnownConnection } from "../connections.ts";
 import { dataDir, openDatabase, type Database } from "../db/database.ts";
+import { secretBox, type SecretBox } from "../secrets.ts";
 import { listScans, loadSnapshot } from "../db/scans.ts";
 import type { Snapshot } from "../snapshot.ts";
 
@@ -11,20 +12,15 @@ export function openDb(): Database {
   return openDatabase(resolve(dataDir(cwd), "hera-pve.db"));
 }
 
-export function connectionsOrExit(): ConnectionConfig[] {
-  let connections: ConnectionConfig[];
-  try {
-    connections = loadConnections(process.env, cwd);
-  } catch (err) {
-    if (!(err instanceof ConfigError)) throw err;
-    console.error(`Problems in .env:\n${err.problems.map((p) => `  - ${p}`).join("\n")}`);
-    process.exit(1);
-  }
-  if (connections.length === 0) {
-    console.error("No connections configured. Copy .env.example to .env and fill in PVE1_HOST, PVE1_TOKEN_ID and PVE1_TOKEN_SECRET.");
-    process.exit(1);
-  }
-  return connections;
+/** Servers from .env plus those added in the web UI. Problems in .env are reported, not fatal. */
+export function registry(db: Database): { known: () => KnownConnection[]; envProblems: string[]; box: SecretBox } {
+  const box = secretBox(dataDir(cwd));
+  const env = envConnections(process.env, cwd);
+  return { known: connectionRegistry(db, box, env.connections), envProblems: env.problems, box };
+}
+
+export function printEnvProblems(problems: string[]): void {
+  if (problems.length) console.error(`Problems in .env (those servers are skipped):\n${problems.map((p) => `  - ${p}`).join("\n")}`);
 }
 
 /** Overrides the saved backup-history setting for one run. */

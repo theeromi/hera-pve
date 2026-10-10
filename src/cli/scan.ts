@@ -5,13 +5,21 @@ import { formatChangesText } from "../changes/format.ts";
 import { PRODUCT_NAME } from "../product.ts";
 import { SEVERITIES } from "../rules/types.ts";
 import { scanAndStore } from "../service.ts";
-import { connectionsOrExit, cwd, openDb, taskDaysFromEnv } from "./common.ts";
+import { scannable } from "../connections.ts";
+import { cwd, openDb, printEnvProblems, registry, taskDaysFromEnv } from "./common.ts";
 import { formatSummary } from "./summary.ts";
 
 const { values } = parseArgs({ options: { json: { type: "boolean", default: false } } });
 
-const connections = connectionsOrExit();
 const db = openDb();
+const { known, envProblems } = registry(db);
+printEnvProblems(envProblems);
+for (const k of known()) if (k.problem) console.error(`Skipping ${k.config.name ?? k.config.id}: ${k.problem}`);
+const connections = scannable(known());
+if (connections.length === 0) {
+  console.error("No servers to scan. Add one in the web UI (pnpm start, then Setup), or as a PVE1_* block in .env (see .env.example).");
+  process.exit(1);
+}
 console.log(`${PRODUCT_NAME} scan of ${connections.length} connection(s)…\n`);
 const outcome = await scanAndStore(db, connections, "manual", { taskDays: taskDaysFromEnv() });
 

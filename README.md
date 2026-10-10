@@ -1,0 +1,118 @@
+# HERA-PVE
+
+**Know your Proxmox lab can survive a bad day.** HERA-PVE connects to Proxmox VE with a read-only token, finds what's wrong (missing backups, backups that live on the machine they protect, a backup server that isn't backed up itself, storage filling up, secrets sitting in VM notes), tells you exactly how to fix each one, and keeps a recovery sheet for every VM and container with the real restore command filled in.
+
+It runs as one small container on your own network. It can't change anything in your lab: the token is read-only, and HERA-PVE refuses any token that isn't.
+
+## What you get
+
+- **Findings with fixes.** 15 checks, each with why it matters and copy-paste commands:
+  - **Backups:** no recent backup, not in any backup job (including guests only in *disabled* jobs, which Proxmox's own check misses), backups only on local disk, last backup failed, and a backup server running on a host it backs up.
+  - **Storage and snapshots:** storage nearly full (one NAS counted once, however many names it has), snapshots older than 30 days.
+  - **Configuration:** passwords or API keys in VM notes, guest agent not running, start at boot off, stopped guests holding disk, guests with no stated purpose.
+  - **Proxmox itself:** node and cluster CA certificates expiring, duplicate IPs across servers, Proxmox versions with known security holes.
+- **Recovery sheets.** For each guest: what it is, its disks and network, its newest backup, the exact `qmrestore` / `pct restore` command, how to restore it on a different host if the original is gone, and what to check afterwards. Print it or save it as a PDF.
+- **Changes.** Every scan is compared with the one before: guests added, resized, migrated or removed, Proxmox upgrades and reboots, backup jobs edited, and findings opened or resolved.
+- **A clear inventory** of every VM and container across all your servers: IPs, OS, size, and when each was last backed up.
+- **Several servers**, whether standalone or clustered, scanned in parallel every 6 hours.
+
+## Install (Docker)
+
+You need a Linux machine, VM or LXC with Docker and Docker Compose that can reach your Proxmox servers on port 8006. HERA-PVE uses about 150 MB of RAM.
+
+In a Proxmox **LXC**, turn on *Options → Features → nesting* (and *keyctl* for an unprivileged container) so Docker can run inside it.
+
+1. **Get HERA-PVE and start it.**
+   ```bash
+   git clone <this repository> hera-pve && cd hera-pve
+   docker compose up -d --build
+   ```
+   Set `TZ` in `docker-compose.yml` to your time zone first, so scans run at 00:00, 06:00, 12:00 and 18:00 your time.
+
+2. **Find the one-time setup code.**
+   ```bash
+   docker compose logs hera-pve
+   ```
+
+3. **Open `http://<that-machine>:8080`**, enter the setup code, and create your admin account.
+
+4. **Create a read-only token** on each Proxmox server or cluster, in the node's shell as root:
+   ```bash
+   pveum user add hera-audit@pve
+   pveum acl modify / --users hera-audit@pve --roles PVEAuditor
+   pveum user token add hera-audit@pve scan --privsep 1
+   pveum acl modify / --tokens 'hera-audit@pve!scan' --roles PVEAuditor
+   ```
+   Copy the `value` from the third command. Proxmox shows it only once.
+
+5. **In HERA-PVE, go to Setup → Add a server:**
+   1. Enter the address and token.
+   2. Compare the certificate fingerprint with the one shown in Proxmox (node → *System → Certificates*).
+   3. Test, then save.
+
+   The first scan starts straight away.
+
+### Upgrading
+
+```bash
+git pull && docker compose up -d --build
+```
+
+Your data stays in the `hera-data` volume.
+
+### Back up HERA-PVE itself
+
+Back up the `hera-data` volume. It holds the database (scan history, notes, settings) and `secret.key`, which decrypts the stored tokens. To keep that key out of the volume, set `HERA_SECRET_KEY` instead; generate one with `openssl rand -hex 32`.
+
+## Read-only by design
+
+- **Read-only tokens only.** The token gets Proxmox's built-in `PVEAuditor` role. At every scan, HERA-PVE reads the token's own permissions and refuses to continue if it holds anything beyond `*.Audit`.
+- **No way to send a change.** The code that talks to Proxmox can only send `GET` requests, and a test fails the build if `POST`, `PUT`, `PATCH` or `DELETE` ever appears in it.
+- **Nothing runs inside your guests.** There's no SSH and no agent; guest IPs and OS details come from Proxmox's own API.
+- **Certificates are checked, never ignored.**
+  - When you add a server, HERA-PVE reads its certificate without sending anything, and you confirm the fingerprint.
+  - It then switches to trusting that server's own cluster CA, so Proxmox's automatic certificate renewals don't break the connection.
+  - The token is never sent to a server that fails these checks.
+- **Tokens are stored encrypted** (AES-256-GCM) and never shown again.
+- **The web UI is locked down:**
+  - one admin account, with an Argon2id password hash;
+  - session cookies that are HttpOnly and SameSite=Strict, and rate-limited logins;
+  - a one-time setup code for creating the first account, and a strict Content Security Policy.
+- **It phones nobody.** It makes no outbound connections except to your Proxmox servers, and has no telemetry.
+- **Shareable reports.** Settings → Export has a redacted report with IPs, MACs, domains and notes replaced.
+
+HERA-PVE is meant for your LAN. For remote access, use Tailscale or a VPN. If you put it behind Cloudflare Tunnel or another reverse proxy, put an access gate (such as Cloudflare Access) in front and set `HERA_TRUST_PROXY=1`.
+
+### What a read-only token can and can't see
+
+- **Backups come from Proxmox's backup task logs.** Proxmox doesn't let a read-only token list backup files, so HERA-PVE reads the last 60 days of task logs instead. They show which guest was backed up, when, to which storage, and the exact archive or PBS snapshot.
+- **Guest IPs and OS** need Proxmox VE 9. On Proxmox VE 8, reading them needs a permission that also allows running commands inside guests, so HERA-PVE doesn't ask for it. It uses container interfaces and static IPs instead.
+
+## Configuration
+
+| Variable | Default | |
+|---|---|---|
+| `TZ` | UTC | Time zone for the scan schedule |
+| `HERA_PORT` | `8080` | Port for the web UI |
+| `HERA_HOST` | `0.0.0.0` | Address to listen on |
+| `HERA_DATA_DIR` | `/data` in Docker, `./data` otherwise | Database, key file |
+| `HERA_SECRET_KEY` | (key file in the data folder) | Encrypts stored tokens; at least 32 characters |
+| `HERA_TRUST_PROXY` | off | Set to `1` behind a reverse proxy |
+
+The scan interval, history length and finding thresholds are set in the UI under Settings.
+
+## Development
+
+Requires Node 24 and pnpm.
+
+```bash
+pnpm install
+pnpm build          # the web UI
+pnpm start          # scheduler + web UI on :8080
+pnpm test
+pnpm typecheck
+```
+
+There are also command-line tools: `pnpm scan`, `pnpm report [--redact]`, `pnpm changes` and `pnpm scans`.
+
+Servers can be configured in `.env` instead of the UI; see `.env.example`.

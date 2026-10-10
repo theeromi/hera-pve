@@ -25,7 +25,7 @@ let app: ReturnType<typeof buildApp>;
 beforeEach(() => {
   db = openDatabase(":memory:");
   storeSnapshot(db, FIXTURE, "import");
-  app = buildApp({ db, connections, setupCode: CODE, dataDir: "/data" });
+  app = buildApp({ db, connections: () => connections.map((config) => ({ config })), setupCode: CODE, dataDir: "/data" });
 });
 
 const post = (url: string, payload: unknown, cookie?: string) =>

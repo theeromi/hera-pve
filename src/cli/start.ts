@@ -1,4 +1,5 @@
 import { networkInterfaces } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { headline } from "../changes/format.ts";
 import { dataDir } from "../db/database.ts";
@@ -10,13 +11,15 @@ import { Scheduler } from "../scheduler.ts";
 import { buildApp } from "../server/app.ts";
 import { newSetupCode, userCount } from "../server/auth.ts";
 import { scanAndStore } from "../service.ts";
-import { connectionsOrExit, cwd, openDb } from "./common.ts";
+import { scannable } from "../connections.ts";
+import { cwd, openDb, printEnvProblems, registry } from "./common.ts";
 
 // `pnpm start`: the long-running HERA-PVE process. It scans on a schedule and
 // serves the web UI from the same database.
 
-const connections = connectionsOrExit();
 const db = openDb();
+const { known, envProblems, box } = registry(db);
+printEnvProblems(envProblems);
 const settings = getSettings(db);
 const intervalMinutes = Number(process.env.HERA_SCAN_INTERVAL_MINUTES ?? settings.scanIntervalMinutes);
 const host = process.env.HERA_HOST ?? "0.0.0.0";
@@ -28,7 +31,12 @@ const scheduler = new Scheduler({
   intervalMinutes,
   lastRunAt: last ? new Date(last.startedAt) : undefined,
   run: async () => {
-    log(`Scanning ${connections.length} connection(s)…`);
+    const connections = scannable(known());
+    if (connections.length === 0) {
+      log("No servers to scan yet. Add one in the web UI under Setup.");
+      return;
+    }
+    log(`Scanning ${connections.length} server(s)…`);
     const { record, changes, pruned } = await scanAndStore(db, connections, "schedule");
     const failed = record.summary.connections.filter((c) => c.status === "failed").map((c) => c.name);
     log(
@@ -45,7 +53,9 @@ const scheduler = new Scheduler({
 const setupCode = userCount(db) === 0 ? newSetupCode() : undefined;
 const app = buildApp({
   db,
-  connections,
+  connections: known,
+  secretBox: box,
+  envProblems,
   scheduler,
   setupCode,
   dataDir: dataDir(cwd),
@@ -60,6 +70,7 @@ try {
   process.exit(1);
 }
 
+if (box.source === "file") log(`Token secrets added in the UI are encrypted with ${join(dataDir(cwd), "secret.key")}. Set HERA_SECRET_KEY to keep the key outside the data folder.`);
 log(`${PRODUCT_NAME} ${PRODUCT_VERSION} started. Scanning every ${every(intervalMinutes)}; next scan at ${scheduler.nextRunAt().toLocaleString()}.`);
 for (const url of urls(host, port)) log(`Web UI: ${url}`);
 if (setupCode) {

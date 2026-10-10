@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 export type TlsTrust =
   | { mode: "system"; servername?: string }
-  | { mode: "ca"; caFile: string; ca: string; servername?: string }
+  | { mode: "ca"; /** Set when the CA came from a file named in .env. */ caFile?: string; ca: string; servername?: string }
   | { mode: "fingerprint"; fingerprint: string };
 
 export interface ConnectionConfig {
@@ -17,6 +17,8 @@ export interface ConnectionConfig {
   tokenId: string;
   tokenSecret: string;
   tls: TlsTrust;
+  /** "env" for PVEn_* blocks in .env, "db" for servers added in the Setup screen. */
+  source?: "env" | "db";
 }
 
 export class ConfigError extends Error {
@@ -29,8 +31,8 @@ export class ConfigError extends Error {
 }
 
 const DEFAULT_PORT = 8006;
-const TOKEN_ID = /^[^@!\s]+@[^@!\s]+![A-Za-z][A-Za-z0-9._-]*$/;
-const TOKEN_SECRET = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const TOKEN_ID = /^[^@!\s]+@[^@!\s]+![A-Za-z][A-Za-z0-9._-]*$/;
+export const TOKEN_SECRET = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Reads numbered connection blocks (PVE1_*, PVE2_*, ...) and stops at the first
@@ -79,6 +81,7 @@ export function loadConnections(env: Record<string, string | undefined>, baseDir
       tokenId,
       tokenSecret,
       tls,
+      source: "env",
     });
   }
 
@@ -100,7 +103,8 @@ export function loadConnections(env: Record<string, string | undefined>, baseDir
   return connections;
 }
 
-function parseHost(raw: string): { host: string; port: number } | undefined {
+/** "pve.lan", "pve.lan:8443", "192.0.2.5", "[fd00::5]:8006" → host and port (default 8006). */
+export function parseHost(raw: string): { host: string; port: number } | undefined {
   const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(raw);
   if (bracketed?.[1]) return withPort(bracketed[1], bracketed[2]);
   if (isIP(raw) === 6) return { host: raw, port: DEFAULT_PORT };
@@ -153,4 +157,15 @@ function parseTrust(
     return { mode: "ca", caFile: path, ca, servername };
   }
   return { mode: "system", servername };
+}
+
+/** Problems with a token ID and secret, described without echoing the secret. */
+export function tokenProblems(tokenId: string, tokenSecret: string): string[] {
+  const problems: string[] = [];
+  if (!TOKEN_ID.test(tokenId)) problems.push(`The token ID must look like user@realm!tokenname, for example hera-audit@pve!scan.`);
+  if (!TOKEN_SECRET.test(tokenSecret)) {
+    const groups = tokenSecret.split("-").map((g) => g.length).join("-");
+    problems.push(`The token secret should be 8-4-4-4-12 hex characters; this one is ${groups || "empty"}. It may have been cut off when pasting.`);
+  }
+  return problems;
 }

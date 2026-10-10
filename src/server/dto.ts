@@ -121,6 +121,9 @@ export interface ChangesDto {
 export interface SetupDto {
   connections: Array<{
     id: string;
+    /** ".env" servers are edited there; "db" servers were added in the Setup screen. */
+    source: "env" | "db";
+    problem?: string;
     name: string;
     host: string;
     port: number;
@@ -140,6 +143,8 @@ export interface SetupDto {
   }>;
   dataDir: string;
   lastScanAt: string | null;
+  /** Problems with PVEn_* blocks in .env, if any. */
+  envProblems: string[];
 }
 
 export interface SettingsDto {
