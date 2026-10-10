@@ -35,6 +35,7 @@ const snapshot: Snapshot = {
   tool: { name: PRODUCT_NAME, version: PRODUCT_VERSION },
   scannedAt: started.toISOString(),
   finishedAt: new Date().toISOString(),
+  backupHistoryDays: taskDays,
   connections: results,
 };
 

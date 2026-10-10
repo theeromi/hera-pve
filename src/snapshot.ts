@@ -10,6 +10,8 @@ export interface Snapshot {
   tool: { name: string; version: string };
   scannedAt: string;
   finishedAt: string;
+  /** How many days of vzdump task history the scan read. */
+  backupHistoryDays: number;
   connections: ConnectionSnapshot[];
 }
 
@@ -46,6 +48,8 @@ export interface ConnectionSnapshot {
 
 export interface NodeSnapshot {
   name: string;
+  /** The node address from /cluster/status. */
+  ip: string | null;
   online: boolean;
   status: Raw | null;
   certificates: Raw[] | null;

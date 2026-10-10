@@ -11,6 +11,7 @@ coverage/
 
 # Scan output and app data contain real lab details (IPs, MACs, names, VM notes)
 snapshots/
+reports/
 data/
 *.sqlite
 *.sqlite-*

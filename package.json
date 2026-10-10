@@ -10,6 +10,8 @@
   "packageManager": "pnpm@10.33.4",
   "scripts": {
     "scan": "node --env-file-if-exists=.env src/cli/scan.ts",
+    "report": "node src/cli/report.ts",
+    "scrub": "node src/cli/scrub.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

@@ -106,7 +106,7 @@ class ConnectionScan {
 
     const guestResources = resources.filter((r) => r.type === "qemu" || r.type === "lxc");
     const [nodes, guests, tasks] = await Promise.all([
-      Promise.all(nodeList.map((n) => this.#scanNode(n.name, n.online, snap))),
+      Promise.all(nodeList.map((n) => this.#scanNode(n.name, n.ip, n.online, snap))),
       Promise.all(guestResources.map((r) => this.#scanGuest(r, online))),
       Promise.all([...online].map((n) => this.#scanVzdumpTasks(n))).then((perNode) => perNode.flat()),
     ]);
@@ -165,10 +165,10 @@ class ConnectionScan {
     return privsep;
   }
 
-  async #scanNode(name: string, isOnline: boolean, snap: ConnectionSnapshot): Promise<NodeSnapshot> {
+  async #scanNode(name: string, ip: string | null, isOnline: boolean, snap: ConnectionSnapshot): Promise<NodeSnapshot> {
     if (!isOnline) {
       snap.storage.byNode.push({ node: name, entries: null });
-      return { name, online: false, status: null, certificates: null };
+      return { name, ip, online: false, status: null, certificates: null };
     }
     const base = `/nodes/${encodeURIComponent(name)}`;
     const [status, certificates, storage] = await Promise.all([
@@ -177,7 +177,7 @@ class ConnectionScan {
       this.#attempt<Raw[]>(`${base}/storage`),
     ]);
     snap.storage.byNode.push({ node: name, entries: storage });
-    return { name, online: true, status, certificates };
+    return { name, ip, online: true, status, certificates };
   }
 
   async #scanGuest(resource: Raw, online: Set<string>): Promise<GuestSnapshot> {
@@ -354,12 +354,14 @@ function emptySnapshot(conn: ConnectionConfig): ConnectionSnapshot {
   };
 }
 
-function listNodes(clusterStatus: Raw[] | null, resources: Raw[]): Array<{ name: string; online: boolean }> {
+function listNodes(clusterStatus: Raw[] | null, resources: Raw[]): Array<{ name: string; ip: string | null; online: boolean }> {
   const fromStatus = (clusterStatus ?? []).filter((e) => e.type === "node");
-  if (fromStatus.length > 0) return fromStatus.map((e) => ({ name: String(e.name), online: e.online === 1 }));
+  if (fromStatus.length > 0) {
+    return fromStatus.map((e) => ({ name: String(e.name), ip: typeof e.ip === "string" ? e.ip : null, online: e.online === 1 }));
+  }
   return resources
     .filter((r) => r.type === "node")
-    .map((r) => ({ name: String(r.node), online: r.status === "online" }));
+    .map((r) => ({ name: String(r.node), ip: null, online: r.status === "online" }));
 }
 
 /** The VM config's `agent` property: "1", "0", or "enabled=1,fstrim_cloned_disks=1" and similar. */
