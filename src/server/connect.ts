@@ -29,12 +29,27 @@ export interface ProbeResult {
   certificate: CertificateSummary;
 }
 
+/** Which Proxmox product a certificate belongs to, from the organisation names Proxmox puts in its own certificates. */
+export function serverKind(subjectO: string, issuerO: string): "pve" | "pbs" | "unknown" {
+  if ([subjectO, issuerO].includes("Proxmox Backup Server")) return "pbs";
+  if (subjectO === "Proxmox Virtual Environment" || issuerO === "PVE Cluster Manager CA") return "pve";
+  return "unknown"; // an ACME or custom certificate says nothing about the product
+}
+
+const PBS_NOT_SUPPORTED =
+  "HERA-PVE connects to Proxmox VE servers (port 8006) and doesn't connect to Proxmox Backup Server yet. " +
+  "Backups to your PBS still show up: HERA-PVE reads them from the Proxmox VE servers that back up to it.";
+
 export async function probeCertificate(host: string, port: number, timeoutMs = 8000): Promise<ProbeResult> {
   return new Promise((resolve, reject) => {
     const socket = tls.connect({ host, port, servername: isIP(host) ? undefined : host, rejectUnauthorized: false });
-    const fail = (err: Error) => {
+    const fail = (err: NodeJS.ErrnoException) => {
       socket.destroy();
-      reject(new Error(`Couldn't reach ${host}:${port}: ${err.message}`));
+      const hint =
+        err.code === "ECONNREFUSED"
+          ? " Nothing is listening on that port. Proxmox VE uses port 8006; a Proxmox Backup Server uses 8007, and HERA-PVE doesn't connect to PBS yet."
+          : "";
+      reject(new Error(`Couldn't reach ${host}:${port}: ${err.message}.${hint}`));
     };
     socket.setTimeout(timeoutMs, () => fail(new Error(`no answer after ${timeoutMs / 1000}s`)));
     socket.once("error", fail);
@@ -43,6 +58,10 @@ export async function probeCertificate(host: string, port: number, timeoutMs = 8
       const trustedBySystem = socket.authorized;
       // Nothing was written: the connection only ever read the certificate.
       socket.destroy();
+      if (serverKind(String(cert.subject?.O ?? ""), String(cert.issuer?.O ?? "")) === "pbs") {
+        reject(new Error(`${host}:${port} is a Proxmox Backup Server. ${PBS_NOT_SUPPORTED}`));
+        return;
+      }
       resolve({
         trustedBySystem,
         proxmoxDefault: /PVE Cluster Manager CA/.test(String(cert.issuer?.O ?? "")),
@@ -109,6 +128,8 @@ export async function testConnection(input: TestInput): Promise<TestResult> {
       version = await client.get<{ version: string }>("/version");
     } catch (err) {
       if (err instanceof ProxmoxError && err.status === 401) {
+        // A PBS with an ACME certificate gets this far, and rejects the Proxmox VE token header.
+        if (input.port === 8007) return { ok: false, error: `Port 8007 is usually a Proxmox Backup Server. ${PBS_NOT_SUPPORTED}` };
         return { ok: false, error: "Proxmox rejected the token. Check the token ID and secret; the secret is shown only once, when the token is created." };
       }
       return { ok: false, error: `Couldn't talk to the Proxmox API: ${message(err)}` };

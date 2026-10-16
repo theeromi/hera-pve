@@ -10,7 +10,7 @@ import { storedConnections } from "../src/db/connections.ts";
 import { openDatabase, type Database } from "../src/db/database.ts";
 import { secretBox } from "../src/secrets.ts";
 import { buildApp } from "../src/server/app.ts";
-import { probeCertificate, testConnection } from "../src/server/connect.ts";
+import { probeCertificate, serverKind, testConnection } from "../src/server/connect.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/tls/${name}`, import.meta.url), "utf8");
 const CA = fixture("ca.crt");
@@ -103,6 +103,20 @@ describe("adding a server", () => {
   test("a wrong secret gets a plain explanation", async () => {
     const result = await testConnection(input({ fingerprint: FINGERPRINT, tokenSecret: "99999999-2222-4333-8444-555555555555" }));
     expect(result).toEqual({ ok: false, error: expect.stringMatching(/^Proxmox rejected the token/) });
+  });
+
+  test("a Proxmox Backup Server is recognised from its certificate, instead of failing on the token", () => {
+    // The organisation names in each product's default self-signed certificate, as on the dev lab.
+    expect(serverKind("Proxmox Backup Server", "Proxmox Backup Server")).toBe("pbs");
+    expect(serverKind("Proxmox Virtual Environment", "PVE Cluster Manager CA")).toBe("pve");
+    expect(serverKind("", "Let's Encrypt")).toBe("unknown");
+  });
+
+  test("nothing listening on the port gets a hint about the Proxmox ports", async () => {
+    const port = pve.port;
+    await pve.stop();
+    await expect(probeCertificate("127.0.0.1", port)).rejects.toThrow(/ECONNREFUSED.*Proxmox VE uses port 8006; a Proxmox Backup Server uses 8007/);
+    await pve.start();
   });
 });
 
