@@ -6,10 +6,10 @@ import type { Database } from "../db/database.ts";
 import { findingAcks, guestNotes, noteKey } from "../db/notes.ts";
 import { getScan, listScans, loadFindings, loadSnapshot, type ScanRecord } from "../db/scans.ts";
 import { buildRecoverySheet } from "../recovery/sheet.ts";
-import { guestAddresses, guestDisks, guestLabel, guestOs, Lab } from "../rules/lab.ts";
+import { formatBytes, guestAddresses, guestDisks, guestLabel, guestOs, Lab, pbsBackupName, type PbsBackup } from "../rules/lab.ts";
 import { SEVERITIES, type Finding, type Severity } from "../rules/types.ts";
 import { changesFor } from "../service.ts";
-import type { ConnectionSnapshot, GuestSnapshot, Snapshot } from "../snapshot.ts";
+import type { BackupServerSnapshot, ConnectionSnapshot, DatastoreSnapshot, GuestSnapshot, Raw, Snapshot } from "../snapshot.ts";
 import type {
   ChangesDto,
   FindingDto,
@@ -22,6 +22,7 @@ import type {
   SetupDto,
   SeverityCounts,
   StoreDto,
+  DatastoreDto,
 } from "./dto.ts";
 
 export interface Latest {
@@ -182,11 +183,7 @@ export function guestDetail(db: Database, latest: Latest, connectionId: string, 
     agent: g.type === "qemu" ? { enabled: Boolean(g.config?.agent && String(g.config.agent) !== "0"), status: g.agent?.status ?? null, reason: g.agent?.reason } : null,
     addresses: guestAddresses(g),
     backupJobs: { enabled: jobs.enabled.map((j) => String(j.id)), disabled: jobs.disabled.map((j) => String(j.id)) },
-    backups: lab
-      .backupsFor(c, g)
-      .sort((a, b) => b.taskStart - a.taskStart)
-      .slice(0, 40)
-      .map((b) => ({ at: b.taskStart, status: b.status, storage: b.storage, target: b.target, archive: b.archive, size: b.archiveSize, error: b.error })),
+    backups: guestBackups(lab, c, g),
     snapshots: (g.snapshots ?? []).map((s) => ({
       name: String(s.name),
       at: typeof s.snaptime === "number" ? s.snaptime : null,
@@ -222,6 +219,16 @@ export function stores(lab: Lab): StoreDto[] {
         pct: (used / total) * 100,
         largestDisks: disks.slice(0, 8),
         backups: lab.connections.flatMap((conn) => conn.backups.filter((b) => b.status === "ok" && ids.has(`${conn.id}:${b.storage}`))).length,
+        datastores: [
+          ...new Set(items.flatMap(({ conn, entry }) => {
+            const target = lab.pbsTarget(conn, String(entry.storage));
+            return target?.datastore ? [JSON.stringify([target.server.id, target.datastore.name])] : [];
+          })),
+        ].map((json) => {
+          const [serverId, name] = JSON.parse(json) as [string, string];
+          const server = lab.backupServers.find((b) => b.id === serverId)!;
+          return datastoreView(server, server.datastores.find((d) => d.name === name)!, Date.parse(lab.snapshot.scannedAt) / 1000);
+        }),
       };
     })
     .sort((a, b) => b.pct - a.pct);
@@ -251,9 +258,11 @@ export function setupView(known: KnownConnection[], latest: Latest | undefined, 
     envProblems,
     lastScanAt: latest?.record.startedAt ?? null,
     connections: known.map(({ config: conn, problem }) => {
+      if (conn.kind === "pbs") return backupServerView(conn, problem, latest?.snapshot.backupServers?.find((b) => b.id === conn.id));
       const scanned = latest?.snapshot.connections.find((c) => c.id === conn.id);
       return {
         id: conn.id,
+        kind: "pve" as const,
         source: conn.source ?? "env",
         problem,
         name: scanned?.name ?? conn.name ?? conn.id,
@@ -264,9 +273,10 @@ export function setupView(known: KnownConnection[], latest: Latest | undefined, 
         scanned: Boolean(scanned),
         status: scanned?.status ?? null,
         failure: scanned?.failure,
-        pveVersion: scanned?.pveVersion ?? null,
+        version: scanned?.pveVersion ?? null,
         clusterName: scanned?.clusterName ?? null,
         nodes: scanned?.nodes.map((n) => n.name) ?? [],
+        datastores: [],
         privileges: scanned?.token.privileges ?? [],
         privsep: scanned?.token.privsep ?? null,
         access: scanned?.access ?? null,
@@ -277,8 +287,112 @@ export function setupView(known: KnownConnection[], latest: Latest | undefined, 
   };
 }
 
+function syncInto(server: BackupServerSnapshot, name: string): DatastoreDto["syncedFrom"] {
+  // A pull job's `store` is the local target; a push job's is the local source.
+  const job = (server.jobs.sync ?? []).find((j) => j.store === name && j["sync-direction"] !== "push");
+  if (!job) return null;
+  const from = `${typeof job.remote === "string" ? `${job.remote}:` : ""}${String(job["remote-store"])}`;
+  return { source: from, mirrorsDeletes: job["remove-vanished"] === true || job["remove-vanished"] === 1 };
+}
+
+function datastoreView(server: BackupServerSnapshot, d: DatastoreSnapshot, scannedAt: number): DatastoreDto {
+  const snaps = d.snapshots ?? [];
+  const state = (s: Raw) => (s.verification as Raw | undefined)?.state;
+  const store = (job: Raw) => job.store === d.name && job.disable !== true && job.disable !== 1;
+  const lastRun = Number(d.gc?.["last-run-endtime"]);
+  const full = Number(d.usage?.["estimated-full-date"]);
+  return {
+    server: server.name,
+    name: d.name,
+    backups: snaps.length,
+    verified: snaps.filter((s) => state(s) === "ok").length,
+    failed: snaps.filter((s) => state(s) === "failed").length,
+    gc: {
+      schedule: typeof (d.config?.["gc-schedule"] ?? d.gc?.schedule) === "string" ? String(d.config?.["gc-schedule"] ?? d.gc?.schedule) : null,
+      lastRun: lastRun > 0 ? lastRun : null,
+      lastState: typeof d.gc?.["last-run-state"] === "string" ? d.gc["last-run-state"] : null,
+    },
+    verifyJobs: (server.jobs.verify ?? []).filter(store).length,
+    verifyNew: d.config?.["verify-new"] === true || d.config?.["verify-new"] === 1,
+    pruneJobs: (server.jobs.prune ?? []).filter(store).length,
+    syncedFrom: syncInto(server, d.name),
+    // 0 or a past date means usage is flat or shrinking; decades away isn't worth showing.
+    estimatedFull: full > scannedAt && full < scannedAt + 3 * 365 * 86_400 ? full : null,
+  };
+}
+
+/**
+ * The guest's backups: Proxmox VE's task history, each checked against the backup
+ * server when HERA-PVE scans it, plus older backups only the backup server still lists.
+ */
+function guestBackups(lab: Lab, c: ConnectionSnapshot, g: GuestSnapshot): GuestDetailDto["backups"] {
+  const onServer = lab.pbsBackupsFor(c, g);
+  const listed = new Set<PbsBackup>();
+  const fromHistory = lab.backupsFor(c, g).map((b): GuestDetailDto["backups"][number] => {
+    const found = b.status === "ok" ? lab.onPbs(c, b) : undefined;
+    if (found?.backup) listed.add(found.backup);
+    return {
+      at: b.taskStart,
+      status: b.status,
+      storage: b.storage,
+      target: b.target,
+      archive: b.archive,
+      size: b.archiveSize ?? (found?.backup?.size ? formatBytes(found.backup.size) : undefined),
+      error: b.error,
+      onServer: found ? Boolean(found.backup) : null,
+      verification: found?.backup ? (found.backup.verification ?? "none") : null,
+    };
+  });
+  const storageFor = (b: PbsBackup) =>
+    (c.storage.config ?? []).find((s) => {
+      const t = lab.pbsTarget(c, String(s.storage));
+      return t !== undefined && t.server.id === b.server.id && t.datastore?.name === b.datastore.name && t.ns === b.ns;
+    })?.storage;
+  const onlyOnServer = onServer
+    .filter((b) => !listed.has(b) && !fromHistory.some((h) => h.archive === pbsBackupName(b) && h.status === "ok"))
+    .map((b): GuestDetailDto["backups"][number] => ({
+      at: b.time,
+      status: "ok",
+      storage: typeof storageFor(b) === "string" ? String(storageFor(b)) : `${b.server.name}:${b.datastore.name}`,
+      target: "pbs",
+      archive: pbsBackupName(b),
+      size: b.size ? formatBytes(b.size) : undefined,
+      error: undefined,
+      onServer: true,
+      verification: b.verification ?? "none",
+    }));
+  return [...fromHistory, ...onlyOnServer].sort((a, b) => b.at - a.at).slice(0, 40);
+}
+
+function backupServerView(conn: ConnectionConfig, problem: string | undefined, scanned: BackupServerSnapshot | undefined): SetupDto["connections"][number] {
+  return {
+    id: conn.id,
+    kind: "pbs",
+    source: conn.source ?? "env",
+    problem,
+    name: scanned?.name ?? conn.name ?? conn.id,
+    host: conn.host,
+    port: conn.port,
+    tokenId: conn.tokenId,
+    tls: tlsInfo(conn),
+    scanned: Boolean(scanned),
+    status: scanned?.status ?? null,
+    failure: scanned?.failure,
+    version: scanned?.version ?? null,
+    clusterName: null,
+    nodes: [],
+    datastores: scanned?.datastores.map((d) => d.name) ?? [],
+    privileges: scanned?.token.privileges ?? [],
+    privsep: null,
+    access: null,
+    warnings: scanned?.warnings ?? [],
+    errors: scanned?.errors.slice(0, 20) ?? [],
+  };
+}
+
 function tlsInfo(conn: ConnectionConfig): SetupDto["connections"][number]["tls"] {
-  if (conn.tls.mode !== "ca") return { mode: conn.tls.mode, servername: conn.tls.mode === "system" ? conn.tls.servername : undefined };
+  if (conn.tls.mode === "fingerprint") return { mode: "fingerprint", fingerprint: conn.tls.fingerprint.toUpperCase().match(/../g)!.join(":") };
+  if (conn.tls.mode !== "ca") return { mode: conn.tls.mode, servername: conn.tls.servername };
   try {
     const cert = new X509Certificate(conn.tls.ca);
     return {

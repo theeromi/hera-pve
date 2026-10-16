@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import type { GuestNote } from "../db/notes.ts";
 import {
+  type Backup,
   cliFor,
   formatBytes,
   formatDate,
@@ -11,6 +12,8 @@ import {
   type Lab,
   onHost,
   parseOptions,
+  pbsBackupName,
+  type PbsBackup,
   type StorageLocation,
 } from "../rules/lab.ts";
 import type { CommandBlock } from "../rules/types.ts";
@@ -41,12 +44,73 @@ export interface RecoverySheet {
     archive: string;
     volid: string;
     size?: string;
+    /** On a backup server HERA-PVE scans: whether it passed verification. */
+    verification?: "ok" | "none";
+    /** When this one isn't verified yet: the newest backup that is. */
+    verifiedFallback?: { taskStart: number; volid: string };
   };
   /** How to reach the backup from a fresh Proxmox host, when it's on PBS. */
   pbs?: { storage: string; server: string; datastore: string; namespace?: string; fingerprint?: string };
   warnings: string[];
   steps: RecoveryStep[];
   checks: string[];
+}
+
+/**
+ * The newest backup worth restoring. With the backup server scanned, one that's been
+ * deleted or failed verification is passed over (and said so), and backups older than
+ * Proxmox VE's task history still count.
+ */
+function restorableBackup(
+  lab: Lab,
+  conn: ConnectionSnapshot,
+  guest: GuestSnapshot,
+): { last: Backup | undefined; verification: "ok" | "none" | undefined; skipped: string[]; fallback?: PbsBackup } {
+  const skipped: string[] = [];
+  // The newest verified backup, to fall back on if the newest one won't restore.
+  const fallback = lab.pbsBackupsFor(conn, guest).find((b) => b.verification === "ok");
+  const history = lab
+    .backupsFor(conn, guest)
+    .filter((b) => b.status === "ok")
+    .sort((a, b) => b.taskStart - a.taskStart);
+  for (const b of history) {
+    const found = lab.onPbs(conn, b);
+    if (found && !found.backup) {
+      skipped.push(`Skipped the backup from ${formatDate(b.taskStart)}: it's no longer on the backup server.`);
+      continue;
+    }
+    if (found?.backup?.verification === "failed") {
+      skipped.push(`Skipped the backup from ${formatDate(b.taskStart)}: it failed verification on the backup server.`);
+      continue;
+    }
+    return { last: b, verification: found?.backup ? (found.backup.verification ?? "none") : undefined, skipped, fallback };
+  }
+  // Nothing usable in the task history: the backup server may still hold older ones.
+  const older = lab.pbsBackupsFor(conn, guest).find((b) => b.verification !== "failed");
+  if (older) {
+    const storage = (conn.storage.config ?? []).find((s) => {
+      const t = lab.pbsTarget(conn, String(s.storage));
+      return t !== undefined && t.server.id === older.server.id && t.datastore?.name === older.datastore.name && t.ns === older.ns;
+    });
+    if (storage) {
+      const last: Backup = {
+        vmid: guest.vmid,
+        guestType: guest.type,
+        guestName: guest.name,
+        node: guest.node,
+        storage: String(storage.storage),
+        archive: pbsBackupName(older),
+        target: "pbs",
+        status: "ok",
+        taskUpid: "",
+        taskStart: older.time,
+        taskEnd: null,
+        connectionId: conn.id,
+      };
+      return { last, verification: older.verification === "ok" ? "ok" : "none", skipped, fallback };
+    }
+  }
+  return { last: undefined, verification: undefined, skipped };
 }
 
 export function buildRecoverySheet(lab: Lab, conn: ConnectionSnapshot, guest: GuestSnapshot, note?: GuestNote): RecoverySheet {
@@ -57,10 +121,10 @@ export function buildRecoverySheet(lab: Lab, conn: ConnectionSnapshot, guest: Gu
   const mainDisk = disks.find((d) => /^(scsi0|virtio0|sata0|ide0|rootfs)$/.test(d.key)) ?? disks[0];
   const target = mainDisk?.storage ?? "local-lvm";
   const network = nics(guest);
-  const last = lab.newestOk(conn, guest);
+  const { last, verification, skipped, fallback } = restorableBackup(lab, conn, guest);
   const where = onHost(conn, guest.node);
   const now = Math.floor(Date.parse(lab.snapshot.scannedAt) / 1000);
-  const warnings: string[] = [];
+  const warnings: string[] = [...skipped];
   const steps: RecoveryStep[] = [];
   const hostName = conn.nodes.length > 1 ? `node ${guest.node}` : conn.name;
 
@@ -69,7 +133,14 @@ export function buildRecoverySheet(lab: Lab, conn: ConnectionSnapshot, guest: Gu
   if (last?.archive) {
     const location = lab.storageLocation(conn, last.storage);
     const volid = last.storage ? `${last.storage}:backup/${last.target === "pbs" ? last.archive : basename(last.archive)}` : last.archive;
-    backup = { taskStart: last.taskStart, storage: last.storage, location, target: last.target, archive: last.archive, volid, size: last.archiveSize };
+    backup = { taskStart: last.taskStart, storage: last.storage, location, target: last.target, archive: last.archive, volid, size: last.archiveSize, verification };
+    if (verification === "none" && last.storage) {
+      if (fallback) backup.verifiedFallback = { taskStart: fallback.time, volid: `${last.storage}:backup/${pbsBackupName(fallback)}` };
+      const target = lab.pbsTarget(conn, last.storage);
+      if (target && !lab.verifiesNewBackups(target)) {
+        warnings.push("Nothing on the backup server verifies new backups, so nothing has checked this one is readable. Add a verify job, or restore a copy alongside the original once.");
+      }
+    }
 
     const ageDays = Math.floor((now - last.taskStart) / 86_400);
     if (ageDays > 7) warnings.push(`The newest backup is ${ageDays} days old; anything changed since ${formatDate(last.taskStart)} would be lost.`);
@@ -242,7 +313,7 @@ export function recoveryMarkdown(sheet: RecoverySheet): string {
     "## Newest backup",
     "",
     sheet.backup
-      ? `${formatDate(sheet.backup.taskStart)} on **${sheet.backup.storage ?? "a dump directory"}** (${sheet.backup.location.kind}: ${sheet.backup.location.reason})${sheet.backup.size ? `, ${sheet.backup.size}` : ""}.\n\n\`${sheet.backup.volid}\``
+      ? `${formatDate(sheet.backup.taskStart)} on **${sheet.backup.storage ?? "a dump directory"}** (${sheet.backup.location.kind}: ${sheet.backup.location.reason})${sheet.backup.size ? `, ${sheet.backup.size}` : ""}${sheet.backup.verification === "ok" ? ", verified by the backup server" : sheet.backup.verification === "none" ? ", not verified yet" : ""}.\n\n\`${sheet.backup.volid}\`${sheet.backup.verifiedFallback ? `\n\nIf it won't restore, use the newest verified backup, from ${formatDate(sheet.backup.verifiedFallback.taskStart)}: \`${sheet.backup.verifiedFallback.volid}\`` : ""}`
       : "None found.",
     "",
   ];

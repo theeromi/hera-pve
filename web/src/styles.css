@@ -478,6 +478,30 @@ code {
   border-color: var(--accent);
   text-decoration: none;
 }
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel-2);
+  margin-bottom: 4px;
+}
+.segmented button {
+  font: inherit;
+  font-weight: 500;
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.segmented button.on {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
 .btn:disabled {
   opacity: 0.6;
   cursor: default;

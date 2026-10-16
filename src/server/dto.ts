@@ -57,6 +57,25 @@ export interface StoreDto {
   pct: number;
   largestDisks: Array<{ connectionId: string; connectionName: string; vmid: number; label: string; disk: string; bytes: number }>;
   backups: number;
+  /** Proxmox Backup Server datastores on this store, as that server reports them. */
+  datastores: DatastoreDto[];
+}
+
+export interface DatastoreDto {
+  server: string;
+  name: string;
+  /** Backups the server holds, in every namespace. */
+  backups: number;
+  verified: number;
+  failed: number;
+  gc: { schedule: string | null; lastRun: number | null; lastState: string | null };
+  verifyJobs: number;
+  verifyNew: boolean;
+  pruneJobs: number;
+  /** A sync job copying into this datastore: where from, and whether it also removes what's gone there. */
+  syncedFrom: { source: string; mirrorsDeletes: boolean } | null;
+  /** Proxmox's estimate of when it fills, Unix seconds; null when there isn't one. */
+  estimatedFull: number | null;
 }
 
 export interface OverviewDto {
@@ -101,7 +120,19 @@ export interface GuestDetailDto {
   agent: { enabled: boolean; status: string | null; reason?: string } | null;
   addresses: Address[];
   backupJobs: { enabled: string[]; disabled: string[] };
-  backups: Array<{ at: number; status: "ok" | "failed" | "unknown"; storage: string | null; target: string | null; archive: string | null; size?: string; error?: string }>;
+  backups: Array<{
+    at: number;
+    status: "ok" | "failed" | "unknown";
+    storage: string | null;
+    target: string | null;
+    archive: string | null;
+    size?: string;
+    error?: string;
+    /** Whether the backup server still lists it; null when HERA-PVE doesn't scan that server. */
+    onServer: boolean | null;
+    /** Verification on the backup server; "none" means not verified yet. */
+    verification: "ok" | "failed" | "none" | null;
+  }>;
   snapshots: Array<{ name: string; at: number | null; description: string; vmstate: boolean }>;
   findings: FindingDto[];
   recovery: RecoverySheet;
@@ -121,6 +152,7 @@ export interface ChangesDto {
 export interface SetupDto {
   connections: Array<{
     id: string;
+    kind: "pve" | "pbs";
     /** ".env" servers are edited there; "db" servers were added in the Setup screen. */
     source: "env" | "db";
     problem?: string;
@@ -128,13 +160,16 @@ export interface SetupDto {
     host: string;
     port: number;
     tokenId: string;
-    tls: { mode: "system" | "ca" | "fingerprint"; caFile?: string; caSubject?: string; caExpires?: string; caFingerprint?: string; servername?: string };
+    tls: { mode: "system" | "ca" | "fingerprint"; caFile?: string; caSubject?: string; caExpires?: string; caFingerprint?: string; servername?: string; fingerprint?: string };
     scanned: boolean;
     status: "ok" | "failed" | null;
     failure?: string;
-    pveVersion: string | null;
+    /** Proxmox VE or Backup Server version. */
+    version: string | null;
     clusterName: string | null;
     nodes: string[];
+    /** Backup Server datastores. */
+    datastores: string[];
     privileges: string[];
     privsep: number | null;
     access: Record<AccessGroup, AccessEntry> | null;
@@ -143,7 +178,7 @@ export interface SetupDto {
   }>;
   dataDir: string;
   lastScanAt: string | null;
-  /** Problems with PVEn_* blocks in .env, if any. */
+  /** Problems with PVEn_* / PBSn_* blocks in .env, if any. */
   envProblems: string[];
 }
 

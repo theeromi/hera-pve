@@ -33,7 +33,9 @@ export function createClient(conn: ConnectionConfig, options: ClientOptions = {}
   const timeoutMs = options.timeoutMs ?? 15_000;
   const agent = createAgent(conn.host, conn.tls, concurrency);
   const limit = createLimiter(concurrency);
-  const authorization = `PVEAPIToken=${conn.tokenId}=${conn.tokenSecret}`;
+  // Proxmox VE separates the token ID and secret with "=", Proxmox Backup Server with ":".
+  const authorization =
+    conn.kind === "pbs" ? `PBSAPIToken=${conn.tokenId}:${conn.tokenSecret}` : `PVEAPIToken=${conn.tokenId}=${conn.tokenSecret}`;
 
   function request<T>(path: string): Promise<T> {
     return new Promise<T>((resolve, reject) => {

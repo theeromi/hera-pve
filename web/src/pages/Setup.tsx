@@ -163,11 +163,23 @@ function ServerCard({ c, onChange }: { c: SetupDto["connections"][number]; onCha
         <dd className="mono">
           {c.host}:{c.port}
         </dd>
-        <dt>Proxmox</dt>
-        <dd>
-          {c.pveVersion ?? "–"}
-          {c.clusterName ? ` · cluster ${c.clusterName}` : c.nodes.length ? ` · standalone node ${c.nodes.join(", ")}` : ""}
-        </dd>
+        {c.kind === "pbs" ? (
+          <>
+            <dt>Backup Server</dt>
+            <dd>
+              {c.version ?? "–"}
+              {c.datastores.length ? ` · ${c.datastores.length === 1 ? "datastore" : "datastores"} ${c.datastores.join(", ")}` : ""}
+            </dd>
+          </>
+        ) : (
+          <>
+            <dt>Proxmox</dt>
+            <dd>
+              {c.version ?? "–"}
+              {c.clusterName ? ` · cluster ${c.clusterName}` : c.nodes.length ? ` · standalone node ${c.nodes.join(", ")}` : ""}
+            </dd>
+          </>
+        )}
         <dt>Token</dt>
         <dd className="mono small">
           {c.tokenId} {c.privsep === 1 ? <Pill tone="ok">privilege separation on</Pill> : c.privsep === 0 ? <Pill tone="warn">privsep off</Pill> : null}
@@ -192,7 +204,10 @@ function ServerCard({ c, onChange }: { c: SetupDto["connections"][number]; onCha
               {c.tls.caFingerprint ? <div className="mono break muted">{c.tls.caFingerprint}</div> : null}
             </>
           ) : c.tls.mode === "fingerprint" ? (
-            "Pinned certificate fingerprint"
+            <>
+              Pinned certificate fingerprint
+              {c.tls.fingerprint ? <div className="mono break muted">{c.tls.fingerprint}</div> : null}
+            </>
           ) : (
             "System trust store (ACME or public certificate)"
           )}

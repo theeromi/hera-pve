@@ -1,7 +1,7 @@
 import type { StoreDto } from "../../../src/server/dto.ts";
 import { useApi } from "../api.ts";
 import { Card, Empty, ErrorBox, Loading, PageHeader, Pill, UsageBar } from "../components/ui.tsx";
-import { bytes, guestPath, storeTitle } from "../format.ts";
+import { bytes, day, guestPath, storeTitle } from "../format.ts";
 import { Link } from "../router.tsx";
 
 export function Storage() {
@@ -39,6 +39,50 @@ export function Storage() {
               ))}
             </p>
             {s.backups ? <p className="small">{s.backups} backups on it in the scanned history.</p> : null}
+            {s.datastores.map((d) => (
+              <dl key={`${d.server}:${d.name}`} className="facts small">
+                <dt>Backup Server</dt>
+                <dd>
+                  {d.server}, datastore {d.name}
+                </dd>
+                <dt>Backups</dt>
+                <dd>
+                  {d.backups} stored, {d.verified} verified
+                  {d.failed ? (
+                    <>
+                      {" "}
+                      <Pill tone="bad">{d.failed} failed verification</Pill>
+                    </>
+                  ) : null}
+                </dd>
+                <dt>Verification</dt>
+                <dd>
+                  {d.verifyJobs ? `${d.verifyJobs} verify job${d.verifyJobs === 1 ? "" : "s"}` : d.verifyNew ? "verifies new backups on arrival" : <Pill tone="warn">no verify job</Pill>}
+                </dd>
+                <dt>Cleanup</dt>
+                <dd>
+                  {d.gc.schedule ? `garbage collection ${d.gc.schedule}` : <Pill tone="warn">no garbage collection schedule</Pill>}
+                  {d.gc.lastRun ? `, last ran ${day(d.gc.lastRun)}${d.gc.lastState && d.gc.lastState !== "OK" ? ` (${d.gc.lastState})` : ""}` : ""}
+                  {d.pruneJobs
+                    ? `; ${d.pruneJobs} prune job${d.pruneJobs === 1 ? "" : "s"}`
+                    : d.syncedFrom?.mirrorsDeletes
+                      ? `; pruned by its sync from ${d.syncedFrom.source}, which removes what's gone there`
+                      : "; no prune job"}
+                </dd>
+                {d.syncedFrom ? (
+                  <>
+                    <dt>Copy of</dt>
+                    <dd>{d.syncedFrom.source}, kept up to date by a sync job</dd>
+                  </>
+                ) : null}
+                {d.estimatedFull ? (
+                  <>
+                    <dt>Fills up</dt>
+                    <dd>around {day(d.estimatedFull)}, at the current rate</dd>
+                  </>
+                ) : null}
+              </dl>
+            ))}
             {s.largestDisks.length ? (
               <table className="table">
                 <thead>

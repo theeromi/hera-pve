@@ -85,6 +85,10 @@ const MIGRATIONS: string[] = [
     updated_at     TEXT NOT NULL
   );
   `,
+  `
+  -- Proxmox Backup Servers are added the same way.
+  ALTER TABLE connections ADD COLUMN kind TEXT NOT NULL DEFAULT 'pve' CHECK (kind IN ('pve', 'pbs'));
+  `,
 ];
 
 export type Database = DatabaseSync;

@@ -13,6 +13,41 @@ export interface Snapshot {
   /** How many days of vzdump task history the scan read. */
   backupHistoryDays: number;
   connections: ConnectionSnapshot[];
+  /** Proxmox Backup Servers. Absent in scans made before HERA-PVE could connect to PBS. */
+  backupServers?: BackupServerSnapshot[];
+}
+
+export interface BackupServerSnapshot {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  tlsMode: "system" | "ca" | "fingerprint";
+  /** "failed" means preflight stopped the scan (unreachable, bad token, not read-only). */
+  status: "ok" | "failed";
+  failure?: string;
+  version: string | null;
+  /** SHA-256 of its certificate in Proxmox's "AB:CD:..." form, which Proxmox VE storage config pins. */
+  fingerprint: string | null;
+  token: { id: string; privileges: string[] };
+  warnings: string[];
+  nodeStatus: Raw | null;
+  datastores: DatastoreSnapshot[];
+  jobs: { verify: Raw[] | null; prune: Raw[] | null; sync: Raw[] | null };
+  errors: ScanError[];
+}
+
+export interface DatastoreSnapshot {
+  name: string;
+  config: Raw | null;
+  /** From /status/datastore-usage: total, used, and Proxmox's estimate of when it fills. */
+  usage: Raw | null;
+  /** Garbage collection: schedule, next run, and the last run's state, end time and task id. */
+  gc: Raw | null;
+  /** "" is the root namespace. */
+  namespaces: string[] | null;
+  /** Every backup in every namespace, as listed, minus the per-file list. */
+  snapshots: Array<Raw & { ns: string }> | null;
 }
 
 export interface ScanError {

@@ -1,6 +1,6 @@
 import type { RecoverySheet } from "../../../src/server/dto.ts";
 import { bytes, dateTime, day } from "../format.ts";
-import { CommandBlock } from "./ui.tsx";
+import { CommandBlock, Pill } from "./ui.tsx";
 
 export function RecoverySheetView({ sheet }: { sheet: RecoverySheet }) {
   return (
@@ -34,7 +34,24 @@ export function RecoverySheetView({ sheet }: { sheet: RecoverySheet }) {
             {sheet.backup ? (
               <>
                 {day(sheet.backup.taskStart)} on <strong>{sheet.backup.storage ?? "a dump directory"}</strong> ({sheet.backup.location.kind}){sheet.backup.size ? `, ${sheet.backup.size}` : ""}
+                {sheet.backup.verification === "ok" ? (
+                  <>
+                    {" "}
+                    <Pill tone="ok">verified</Pill>
+                  </>
+                ) : sheet.backup.verification === "none" ? (
+                  <>
+                    {" "}
+                    <Pill>not verified yet</Pill>
+                  </>
+                ) : null}
                 <div className="mono small break">{sheet.backup.volid}</div>
+                {sheet.backup.verifiedFallback ? (
+                  <p className="small muted">
+                    If it won't restore, use the newest verified backup, from {day(sheet.backup.verifiedFallback.taskStart)}:
+                    <span className="mono break"> {sheet.backup.verifiedFallback.volid}</span>
+                  </p>
+                ) : null}
               </>
             ) : (
               <span className="text-bad">none found</span>

@@ -3,6 +3,7 @@ import { backupServerOnProtectedHost, backupsOnlyLocal, lastBackupFailed, noRece
 import { guestAgentNotRunning, oldSnapshot, onbootOff, secretInNotes, stoppedGuestUsingDisk, undocumentedGuest } from "./guests.ts";
 import { certificateExpiring, duplicateIp, proxmoxSecurity, storageNearlyFull } from "./infra.ts";
 import { Lab } from "./lab.ts";
+import { backupsCollide, backupVerifyFailed, gcNotRunning, newestBackupMissing, verifyNotScheduled } from "./pbs.ts";
 import { DEFAULT_THRESHOLDS, SEVERITIES, type Finding, type Rule, type Thresholds } from "./types.ts";
 
 /** In report order within each severity. */
@@ -10,11 +11,16 @@ export const RULES: Rule[] = [
   proxmoxSecurity,
   noRecentBackup,
   backupServerOnProtectedHost,
+  backupsCollide,
+  newestBackupMissing,
+  backupVerifyFailed,
   notInBackupJob,
   backupsOnlyLocal,
   storageNearlyFull,
   secretInNotes,
   lastBackupFailed,
+  verifyNotScheduled,
+  gcNotRunning,
   guestAgentNotRunning,
   oldSnapshot,
   certificateExpiring,

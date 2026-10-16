@@ -1,10 +1,33 @@
 import { ACCESS_GROUPS, ACCESS_LABELS } from "../collect/access.ts";
-import type { ConnectionSnapshot, Snapshot } from "../snapshot.ts";
+import type { BackupServerSnapshot, ConnectionSnapshot, Snapshot } from "../snapshot.ts";
 
 export function formatSummary(snapshot: Snapshot): string {
   const seconds = ((Date.parse(snapshot.finishedAt) - Date.parse(snapshot.scannedAt)) / 1000).toFixed(1);
-  const blocks = snapshot.connections.map(formatConnection);
-  return [`Scanned ${snapshot.connections.length} connection(s) in ${seconds}s`, ...blocks].join("\n\n");
+  const blocks = [...snapshot.connections.map(formatConnection), ...(snapshot.backupServers ?? []).map(formatBackupServer)];
+  return [`Scanned ${blocks.length} connection(s) in ${seconds}s`, ...blocks].join("\n\n");
+}
+
+function formatBackupServer(b: BackupServerSnapshot): string {
+  const where = `${b.name} (${b.host}:${b.port})`;
+  if (b.status === "failed") {
+    return [`✗ ${where}: scan stopped`, ...indent(b.failure ?? "unknown failure")].join("\n");
+  }
+  const lines = [`✓ ${where}: Proxmox Backup Server ${b.version}, ${b.datastores.length} datastore(s)`];
+  for (const d of b.datastores) {
+    const snaps = d.snapshots ?? [];
+    const verified = snaps.filter((s) => (s.verification as { state?: string } | undefined)?.state === "ok").length;
+    const failed = snaps.filter((s) => (s.verification as { state?: string } | undefined)?.state === "failed").length;
+    const groups = new Set(snaps.map((s) => `${s.ns}/${s["backup-type"]}/${s["backup-id"]}`)).size;
+    lines.push(
+      `    ${d.name}: ${d.snapshots ? `${snaps.length} backups in ${groups} groups across ${d.namespaces?.length ?? 1} namespace(s), ${verified} verified${failed ? `, ${failed} FAILED verification` : ""}` : "backups not readable"}`,
+    );
+  }
+  lines.push(`    jobs: ${b.jobs.verify?.length ?? "?"} verify, ${b.jobs.prune?.length ?? "?"} prune, ${b.jobs.sync?.length ?? "?"} sync`);
+  lines.push(`    token holds: ${b.token.privileges.join(", ") || "nothing"}`);
+  for (const warning of b.warnings) lines.push(...indent(`! ${warning}`));
+  lines.push(`    errors: ${b.errors.length}`);
+  for (const e of b.errors.slice(0, 8)) lines.push(`      ${e.status} ${e.path}: ${e.message}`);
+  return lines.join("\n");
 }
 
 function formatConnection(c: ConnectionSnapshot): string {

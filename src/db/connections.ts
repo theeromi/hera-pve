@@ -8,6 +8,7 @@ import type { Database } from "./database.ts";
 
 interface Row {
   id: string;
+  kind: "pve" | "pbs";
   name: string;
   host: string;
   port: number;
@@ -44,13 +45,14 @@ export function saveConnection(db: Database, box: SecretBox, conn: Omit<Connecti
   const now = new Date().toISOString();
   const tls = conn.tls;
   db.prepare(
-    `INSERT INTO connections (id, name, host, port, token_id, token_secret, tls_mode, ca_pem, tls_servername, fingerprint, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET name = excluded.name, host = excluded.host, port = excluded.port, token_id = excluded.token_id,
+    `INSERT INTO connections (id, kind, name, host, port, token_id, token_secret, tls_mode, ca_pem, tls_servername, fingerprint, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, name = excluded.name, host = excluded.host, port = excluded.port, token_id = excluded.token_id,
        token_secret = excluded.token_secret, tls_mode = excluded.tls_mode, ca_pem = excluded.ca_pem,
        tls_servername = excluded.tls_servername, fingerprint = excluded.fingerprint, updated_at = excluded.updated_at`,
   ).run(
     id,
+    conn.kind ?? "pve",
     conn.name ?? conn.host,
     conn.host,
     conn.port,
@@ -81,5 +83,5 @@ function toConfig(r: Row, tokenSecret: string): ConnectionConfig {
       : r.tls_mode === "fingerprint"
         ? { mode: "fingerprint", fingerprint: r.fingerprint ?? "" }
         : { mode: "system", servername: r.tls_servername ?? undefined };
-  return { id: r.id, name: r.name, host: r.host, port: r.port, tokenId: r.token_id, tokenSecret, tls, source: "db" };
+  return { id: r.id, ...(r.kind === "pbs" ? { kind: r.kind } : {}), name: r.name, host: r.host, port: r.port, tokenId: r.token_id, tokenSecret, tls, source: "db" };
 }

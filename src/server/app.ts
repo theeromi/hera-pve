@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { parseHost, tokenProblems } from "../config.ts";
+import { DEFAULT_PORTS, parseHost, tokenProblems, type ServerKind } from "../config.ts";
 import type { KnownConnection } from "../connections.ts";
 import { deleteConnection, renameConnection, saveConnection } from "../db/connections.ts";
 import type { SecretBox } from "../secrets.ts";
@@ -281,13 +281,14 @@ export function buildApp(options: AppOptions): FastifyInstance {
   app.get("/api/connections", async () => setupView(connections(), latest.get(), options.dataDir, options.envProblems));
 
   const addressSchema = { type: "string", minLength: 1, maxLength: 255, pattern: "^[A-Za-z0-9.:\\[\\]-]+$" };
-  const parseAddress = (address: string) => parseHost(address.trim());
+  const kindSchema = { type: "string", enum: ["pve", "pbs"] };
+  const parseAddress = (address: string, kind: ServerKind = "pve") => parseHost(address.trim(), DEFAULT_PORTS[kind]);
 
-  app.post<{ Body: { address: string } }>(
+  app.post<{ Body: { address: string; kind?: ServerKind } }>(
     "/api/connections/probe",
-    { schema: { body: { type: "object", required: ["address"], additionalProperties: false, properties: { address: addressSchema } } } },
+    { schema: { body: { type: "object", required: ["address"], additionalProperties: false, properties: { address: addressSchema, kind: kindSchema } } } },
     async (request, reply) => {
-      const target = parseAddress(request.body.address);
+      const target = parseAddress(request.body.address, request.body.kind);
       if (!target) return reply.code(400).send({ error: "Use a host name or IP, optionally with :port." });
       try {
         return await probeCertificate(target.host, target.port);
@@ -302,6 +303,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     required: ["address", "tokenId", "tokenSecret"],
     additionalProperties: false,
     properties: {
+      kind: kindSchema,
       name: { type: "string", maxLength: 80 },
       address: addressSchema,
       tokenId: { type: "string", minLength: 1, maxLength: 200 },
@@ -309,14 +311,15 @@ export function buildApp(options: AppOptions): FastifyInstance {
       fingerprint: { type: "string", maxLength: 200 },
     },
   };
-  type ConnectionBody = { name?: string; address: string; tokenId: string; tokenSecret: string; fingerprint?: string };
+  type ConnectionBody = { kind?: ServerKind; name?: string; address: string; tokenId: string; tokenSecret: string; fingerprint?: string };
 
   async function runTest(body: ConnectionBody) {
-    const target = parseAddress(body.address);
+    const kind = body.kind ?? "pve";
+    const target = parseAddress(body.address, kind);
     if (!target) return { status: 400, result: { ok: false as const, error: "Use a host name or IP, optionally with :port." } };
     const problems = tokenProblems(body.tokenId.trim(), body.tokenSecret.trim());
     if (problems.length) return { status: 400, result: { ok: false as const, error: problems.join(" ") } };
-    const result = await testConnection({ ...target, tokenId: body.tokenId.trim(), tokenSecret: body.tokenSecret.trim(), fingerprint: body.fingerprint });
+    const result = await testConnection({ kind, ...target, tokenId: body.tokenId.trim(), tokenSecret: body.tokenSecret.trim(), fingerprint: body.fingerprint });
     return { status: result.ok ? 200 : 422, result, target };
   }
 
@@ -335,6 +338,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const duplicate = connections().find((k) => k.config.host === target.host && k.config.port === target.port);
     if (duplicate) return reply.code(409).send({ ok: false, error: `${target.host}:${target.port} is already added as "${duplicate.config.name ?? duplicate.config.id}".` });
     const saved = saveConnection(db, options.secretBox, {
+      ...(result.kind === "pbs" ? { kind: result.kind } : {}),
       name: request.body.name?.trim() || result.suggestedName,
       host: target.host,
       port: target.port,

@@ -32,6 +32,18 @@ describe("loadConnections", () => {
     ]);
   });
 
+  test("reads Proxmox Backup Server blocks alongside, on port 8007 by default", () => {
+    const pbs = { PBS1_HOST: "192.0.2.30", PBS1_TOKEN_ID: "hera-audit@pbs!scan", PBS1_TOKEN_SECRET: SECRET, PBS1_FINGERPRINT: "AB:".repeat(31) + "AB" };
+    const connections = loadConnections({ ...block(1), ...pbs, PBS3_HOST: "" }, fixtures);
+    expect(connections.map((c) => [c.id, c.kind, c.host, c.port, c.tls.mode])).toEqual([
+      ["pve1", undefined, "192.0.2.11", 8006, "ca"],
+      ["pbs1", "pbs", "192.0.2.30", 8007, "fingerprint"],
+    ]);
+    expect(problemsOf({ ...block(1), PBS2_HOST: "192.0.2.31" })).toEqual([
+      "PBS2_HOST is set but PBS1_HOST is empty. Connection numbers must be consecutive; scanning stops at the first empty one.",
+    ]);
+  });
+
   test("parses host:port and bracketed IPv6", () => {
     const [a] = loadConnections(block(1, { PVE1_HOST: "pve.lan:8443" }), fixtures);
     expect([a?.host, a?.port]).toEqual(["pve.lan", 8443]);

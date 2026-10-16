@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import type { ParsedBackup } from "../collect/vzdump-log.ts";
-import type { ConnectionSnapshot, GuestSnapshot, Raw, Snapshot } from "../snapshot.ts";
+import type { BackupServerSnapshot, ConnectionSnapshot, DatastoreSnapshot, GuestSnapshot, Raw, Snapshot } from "../snapshot.ts";
 import type { FindingTarget } from "./types.ts";
 
 // Read-side helpers shared by the rules: addresses, backups, job coverage,
@@ -27,6 +27,35 @@ export interface PhysicalStore {
   used: number;
 }
 
+/** Where a Proxmox VE storage of type pbs sends backups, on a backup server HERA-PVE scanned. */
+export interface PbsTarget {
+  server: BackupServerSnapshot;
+  /** Undefined when the datastore isn't on that server (or the token can't see it). */
+  datastore: DatastoreSnapshot | undefined;
+  /** "" is the root namespace. */
+  ns: string;
+  /** The PBS user Proxmox VE logs in as, which owns the backup groups it creates. */
+  owner: string | null;
+}
+
+/** One backup as the Proxmox Backup Server lists it. */
+export interface PbsBackup {
+  server: BackupServerSnapshot;
+  datastore: DatastoreSnapshot;
+  ns: string;
+  type: string;
+  id: string;
+  /** Unix seconds; with type and id this names the backup, e.g. vm/101/2026-10-10T02:30:24Z. */
+  time: number;
+  comment: string;
+  owner: string | null;
+  verification: "ok" | "failed" | null;
+  /** Unix seconds of the verification, from its task id. */
+  verifiedAt: number | null;
+  size: number | null;
+  protected: boolean;
+}
+
 export interface StorageLocation {
   kind: "network" | "local" | "unknown";
   /** Plain-language explanation, e.g. "a directory inside OpenMediaVault (cifs)". */
@@ -43,9 +72,13 @@ export class Lab {
   /** Connections that scanned successfully. */
   readonly connections: ConnectionSnapshot[];
 
+  /** Proxmox Backup Servers that scanned successfully. */
+  readonly backupServers: BackupServerSnapshot[];
+
   constructor(snapshot: Snapshot) {
     this.snapshot = snapshot;
     this.connections = snapshot.connections.filter((c) => c.status === "ok");
+    this.backupServers = (snapshot.backupServers ?? []).filter((b) => b.status === "ok");
   }
 
   get historyDays(): number {
@@ -156,6 +189,83 @@ export class Lab {
     return network ? String(network.storage) : "<backup-storage>";
   }
 
+  /**
+   * The scanned backup server a pbs storage points at. Matched on the certificate
+   * fingerprint Proxmox VE pins, which survives a change of address, else on the address.
+   */
+  pbsTarget(conn: ConnectionSnapshot, storageId: string | null): PbsTarget | undefined {
+    const s = this.storageConfig(conn, storageId);
+    if (s?.type !== "pbs") return undefined;
+    const fingerprint = normalizeFingerprint(s.fingerprint);
+    const host = String(s.server ?? "").toLowerCase();
+    const port = Number(s.port ?? 8007);
+    const server =
+      (fingerprint ? this.backupServers.find((b) => normalizeFingerprint(b.fingerprint) === fingerprint) : undefined) ??
+      this.backupServers.find((b) => b.host.toLowerCase() === host && b.port === port);
+    if (!server) return undefined;
+    return {
+      server,
+      datastore: server.datastores.find((d) => d.name === s.datastore),
+      ns: typeof s.namespace === "string" ? s.namespace : "",
+      owner: typeof s.username === "string" ? s.username : null,
+    };
+  }
+
+  /** Whether something on the backup server will verify new backups in this datastore. */
+  verifiesNewBackups(target: PbsTarget): boolean {
+    const d = target.datastore;
+    if (!d) return false;
+    const verifyNew = d.config?.["verify-new"] === true || d.config?.["verify-new"] === 1;
+    return verifyNew || (target.server.jobs.verify ?? []).some((j) => j.store === d.name && j.disable !== true && j.disable !== 1);
+  }
+
+  /** Every backup in a datastore namespace, as the backup server lists it. */
+  pbsBackups(target: PbsTarget): PbsBackup[] {
+    const { server, datastore, ns } = target;
+    if (!datastore?.snapshots) return [];
+    return datastore.snapshots.filter((x) => x.ns === ns).map((x) => toPbsBackup(server, datastore, x));
+  }
+
+  /**
+   * What the backup server holds for a backup a vzdump log names. Undefined when
+   * that server wasn't scanned; `backup` undefined when it's no longer there.
+   */
+  onPbs(conn: ConnectionSnapshot, backup: Backup): { target: PbsTarget; backup: PbsBackup | undefined } | undefined {
+    if (backup.target !== "pbs" || !backup.archive) return undefined;
+    const target = this.pbsTarget(conn, backup.storage);
+    const name = parseArchiveName(backup.archive);
+    if (!target?.datastore?.snapshots || !name) return undefined;
+    return { target, backup: this.pbsBackups(target).find((b) => b.type === name.type && b.id === name.id && b.time === name.time) };
+  }
+
+  /**
+   * This guest's backups on every scanned backup server its storages point at,
+   * newest first, including ones older than the task history. The backup group
+   * (vm/101) is shared by anything with that VMID in that namespace, so the group
+   * owner must be this server's PBS user, and a backup note that names a guest must
+   * name this one.
+   */
+  pbsBackupsFor(conn: ConnectionSnapshot, guest: GuestSnapshot): PbsBackup[] {
+    const type = guest.type === "qemu" ? "vm" : "ct";
+    const seen = new Set<string>();
+    const found: PbsBackup[] = [];
+    for (const s of conn.storage.config ?? []) {
+      const target = this.pbsTarget(conn, String(s.storage));
+      if (!target?.datastore) continue;
+      for (const b of this.pbsBackups(target)) {
+        if (b.type !== type || b.id !== String(guest.vmid)) continue;
+        if (target.owner && b.owner && !ownerMatches(b.owner, target.owner)) continue;
+        if (b.comment && guest.name && !b.comment.toLowerCase().includes(guest.name.toLowerCase())) continue;
+        const key = `${b.server.id}/${b.datastore.name}/${b.ns}/${b.type}/${b.id}/${b.time}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          found.push(b);
+        }
+      }
+    }
+    return found.sort((a, b) => b.time - a.time);
+  }
+
   /** Whether this storage is a Proxmox Backup Server running as this guest. */
   servedBy(conn: ConnectionSnapshot, storageId: string, guest: GuestSnapshot): boolean {
     const s = this.storageConfig(conn, storageId);
@@ -163,6 +273,52 @@ export class Lab {
     const server = s.server.toLowerCase();
     return guestAddresses(guest).some((a) => a.ip === server) || guest.name.toLowerCase() === server.split(".")[0];
   }
+}
+
+/** "vm/101/2026-10-10T02:30:24Z" → type, id and Unix time. */
+export function parseArchiveName(archive: string): { type: string; id: string; time: number } | undefined {
+  const match = /^(vm|ct|host)\/([^/]+)\/(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$/.exec(archive);
+  if (!match) return undefined;
+  return { type: match[1]!, id: match[2]!, time: Date.parse(match[3]!) / 1000 };
+}
+
+/** The PBS name of a backup, as Proxmox VE logs it and as restore commands take it. */
+export function pbsBackupName(b: Pick<PbsBackup, "type" | "id" | "time">): string {
+  return `${b.type}/${b.id}/${new Date(b.time * 1000).toISOString().replace(/\.\d{3}Z$/, "Z")}`;
+}
+
+function toPbsBackup(server: BackupServerSnapshot, datastore: DatastoreSnapshot, x: Raw & { ns: string }): PbsBackup {
+  const verification = x.verification as { state?: string; upid?: string } | undefined;
+  const state = verification?.state === "ok" || verification?.state === "failed" ? verification.state : null;
+  return {
+    server,
+    datastore,
+    ns: x.ns,
+    type: String(x["backup-type"]),
+    id: String(x["backup-id"]),
+    time: Number(x["backup-time"]),
+    comment: typeof x.comment === "string" ? x.comment : "",
+    owner: typeof x.owner === "string" ? x.owner : null,
+    verification: state,
+    verifiedAt: state && verification?.upid ? pbsUpidStart(verification.upid) : null,
+    size: typeof x.size === "number" ? x.size : null,
+    protected: x.protected === true || x.protected === 1,
+  };
+}
+
+/** A PBS task id carries its start time as hex: UPID:node:pid:pstart:taskid:STARTTIME:type:id:user: (one field more than Proxmox VE's). */
+export function pbsUpidStart(upid: string): number | null {
+  const hex = upid.split(":")[5];
+  return hex && /^[0-9A-Fa-f]+$/.test(hex) ? parseInt(hex, 16) : null;
+}
+
+/** PBS lets a token add to a group owned by the token itself or by its user. */
+function ownerMatches(owner: string, authId: string): boolean {
+  return owner === authId || owner === authId.split("!")[0];
+}
+
+function normalizeFingerprint(value: unknown): string {
+  return typeof value === "string" ? value.replace(/[:\s]/g, "").toLowerCase() : "";
 }
 
 export function guestAddresses(guest: GuestSnapshot): Address[] {

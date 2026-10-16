@@ -12,6 +12,8 @@ export function Guest({ conn, vmid }: { conn: string; vmid: string }) {
   if (error) return <ErrorBox message={error} />;
   if (!data) return <Loading />;
   const g = data.row;
+  // The Verified column appears only when HERA-PVE scans the backup server these backups went to.
+  const checked = data.backups.some((b) => b.verification !== null);
 
   return (
     <>
@@ -91,15 +93,37 @@ export function Guest({ conn, vmid }: { conn: string; vmid: string }) {
                     <th>Result</th>
                     <th>Storage</th>
                     <th>Size</th>
+                    {checked ? <th>Verified</th> : null}
                   </tr>
                 </thead>
                 <tbody>
                   {data.backups.slice(0, 12).map((b) => (
                     <tr key={`${b.at}:${b.archive}`}>
-                      <td className="small">{dateTime(b.at)}</td>
-                      <td title={b.error}>{b.status === "ok" ? <Pill tone="ok">ok</Pill> : <Pill tone="bad">{b.status}</Pill>}</td>
+                      <td className="small nowrap">{dateTime(b.at)}</td>
+                      <td title={b.error}>
+                        {b.status !== "ok" ? (
+                          <Pill tone="bad">{b.status}</Pill>
+                        ) : b.onServer === false ? (
+                          <Pill tone="warn">gone from PBS</Pill>
+                        ) : (
+                          <Pill tone="ok">ok</Pill>
+                        )}
+                      </td>
                       <td>{b.storage ?? "dumpdir"}</td>
-                      <td className="small">{b.size ?? (b.target === "pbs" ? "PBS" : "–")}</td>
+                      <td className="small nowrap">{b.size ?? (b.target === "pbs" ? "PBS" : "–")}</td>
+                      {checked ? (
+                        <td>
+                          {b.verification === "ok" ? (
+                            <Pill tone="ok">verified</Pill>
+                          ) : b.verification === "failed" ? (
+                            <Pill tone="bad">failed</Pill>
+                          ) : b.verification === "none" ? (
+                            <span className="muted small">not yet</span>
+                          ) : (
+                            <span className="muted">–</span>
+                          )}
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                 </tbody>

@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import tls from "node:tls";
-import type { ConnectionConfig, TlsTrust } from "../config.ts";
+import type { ConnectionConfig, ServerKind, TlsTrust } from "../config.ts";
+import { checkPbsPrivileges, pbsTokenProblem, pbsTokenWarnings } from "../collect/preflight-pbs.ts";
 import { checkPrivileges, parseVersion, readOnlyFixHelp, versionWarnings } from "../collect/preflight.ts";
 import { createClient, ProxmoxError, type ProxmoxClient } from "../proxmox/client.ts";
 import type { Raw } from "../snapshot.ts";
@@ -12,6 +13,8 @@ import type { Raw } from "../snapshot.ts";
 //   3. test: connect pinned to that fingerprint, check the token is read-only,
 //      and read the cluster CA over the pinned connection.
 //   4. switch to trusting that CA, which survives Proxmox's automatic renewals.
+// A Proxmox Backup Server has no cluster CA: its self-signed certificate is valid
+// for 1,000 years, so the fingerprint pin stays (Proxmox VE pins it the same way).
 
 export interface CertificateSummary {
   subject: string;
@@ -22,6 +25,8 @@ export interface CertificateSummary {
 }
 
 export interface ProbeResult {
+  /** Which product the certificate says this is; "unknown" for ACME and custom certificates. */
+  kind: ServerKind | "unknown";
   /** The certificate is valid in the system trust store (ACME or public CA): no pin needed. */
   trustedBySystem: boolean;
   /** Issued by a Proxmox cluster CA, the default for a fresh install. */
@@ -36,10 +41,6 @@ export function serverKind(subjectO: string, issuerO: string): "pve" | "pbs" | "
   return "unknown"; // an ACME or custom certificate says nothing about the product
 }
 
-const PBS_NOT_SUPPORTED =
-  "HERA-PVE connects to Proxmox VE servers (port 8006) and doesn't connect to Proxmox Backup Server yet. " +
-  "Backups to your PBS still show up: HERA-PVE reads them from the Proxmox VE servers that back up to it.";
-
 export async function probeCertificate(host: string, port: number, timeoutMs = 8000): Promise<ProbeResult> {
   return new Promise((resolve, reject) => {
     const socket = tls.connect({ host, port, servername: isIP(host) ? undefined : host, rejectUnauthorized: false });
@@ -47,7 +48,7 @@ export async function probeCertificate(host: string, port: number, timeoutMs = 8
       socket.destroy();
       const hint =
         err.code === "ECONNREFUSED"
-          ? " Nothing is listening on that port. Proxmox VE uses port 8006; a Proxmox Backup Server uses 8007, and HERA-PVE doesn't connect to PBS yet."
+          ? " Nothing is listening on that port. Proxmox VE uses port 8006 and Proxmox Backup Server 8007."
           : "";
       reject(new Error(`Couldn't reach ${host}:${port}: ${err.message}.${hint}`));
     };
@@ -58,11 +59,8 @@ export async function probeCertificate(host: string, port: number, timeoutMs = 8
       const trustedBySystem = socket.authorized;
       // Nothing was written: the connection only ever read the certificate.
       socket.destroy();
-      if (serverKind(String(cert.subject?.O ?? ""), String(cert.issuer?.O ?? "")) === "pbs") {
-        reject(new Error(`${host}:${port} is a Proxmox Backup Server. ${PBS_NOT_SUPPORTED}`));
-        return;
-      }
       resolve({
+        kind: serverKind(String(cert.subject?.O ?? ""), String(cert.issuer?.O ?? "")),
         trustedBySystem,
         proxmoxDefault: /PVE Cluster Manager CA/.test(String(cert.issuer?.O ?? "")),
         certificate: {
@@ -78,6 +76,7 @@ export async function probeCertificate(host: string, port: number, timeoutMs = 8
 }
 
 export interface TestInput {
+  kind: ServerKind;
   host: string;
   port: number;
   tokenId: string;
@@ -90,11 +89,14 @@ export type TestResult =
   | { ok: false; error: string }
   | {
       ok: true;
+      kind: ServerKind;
       tls: TlsTrust;
       tlsSummary: string;
-      pveVersion: string;
+      version: string;
       clusterName: string | null;
       nodes: string[];
+      /** Backup Server datastores the token can see. */
+      datastores: string[];
       privileges: string[];
       privsep: number | null;
       warnings: string[];
@@ -120,7 +122,20 @@ export async function testConnection(input: TestInput): Promise<TestResult> {
     trust = { mode: "fingerprint", fingerprint: normalize(input.fingerprint) };
   }
 
-  const config = (t: TlsTrust): ConnectionConfig => ({ id: "test", host: input.host, port: input.port, tokenId: input.tokenId, tokenSecret: input.tokenSecret, tls: t });
+  if (probe.kind !== "unknown" && probe.kind !== input.kind) {
+    return { ok: false, error: probe.kind === "pbs" ? "This is a Proxmox Backup Server. Choose Backup Server above." : "This is a Proxmox VE server. Choose Proxmox VE above." };
+  }
+  const config = (t: TlsTrust): ConnectionConfig => ({
+    id: "test",
+    ...(input.kind === "pbs" ? { kind: "pbs" as const } : {}),
+    host: input.host,
+    port: input.port,
+    tokenId: input.tokenId,
+    tokenSecret: input.tokenSecret,
+    tls: t,
+  });
+  if (input.kind === "pbs") return testBackupServer(createClient(config(trust), { timeoutMs: 10_000 }), trust, probe, input);
+
   const client = createClient(config(trust), { timeoutMs: 10_000 });
   try {
     let version: { version: string };
@@ -128,8 +143,6 @@ export async function testConnection(input: TestInput): Promise<TestResult> {
       version = await client.get<{ version: string }>("/version");
     } catch (err) {
       if (err instanceof ProxmoxError && err.status === 401) {
-        // A PBS with an ACME certificate gets this far, and rejects the Proxmox VE token header.
-        if (input.port === 8007) return { ok: false, error: `Port 8007 is usually a Proxmox Backup Server. ${PBS_NOT_SUPPORTED}` };
         return { ok: false, error: "Proxmox rejected the token. Check the token ID and secret; the secret is shown only once, when the token is created." };
       }
       return { ok: false, error: `Couldn't talk to the Proxmox API: ${message(err)}` };
@@ -161,15 +174,61 @@ export async function testConnection(input: TestInput): Promise<TestResult> {
     if (privsep === 0) warnings.push("The token has privilege separation off. Recreate it with --privsep 1 so it can't inherit permissions later given to its user.");
     return {
       ok: true,
+      kind: "pve",
       tls: trust,
       tlsSummary,
-      pveVersion: version.version,
+      version: version.version,
       clusterName,
       nodes,
+      datastores: [],
       privileges,
       privsep,
       warnings,
       suggestedName: clusterName ?? (nodes.length === 1 ? nodes[0]! : input.host),
+    };
+  } catch (err) {
+    return { ok: false, error: `The connection worked, but a check failed: ${message(err)}` };
+  } finally {
+    client.close();
+  }
+}
+
+async function testBackupServer(client: ProxmoxClient, trust: TlsTrust, probe: ProbeResult, input: TestInput): Promise<TestResult> {
+  try {
+    let version: { version: string; release?: string };
+    try {
+      version = await client.get("/version");
+    } catch (err) {
+      if (err instanceof ProxmoxError && err.status === 401) {
+        return { ok: false, error: "The Proxmox Backup Server rejected the token. Check the token ID and secret; the secret is shown only once, when the token is created." };
+      }
+      return { ok: false, error: `Couldn't talk to the Proxmox Backup Server API: ${message(err)}` };
+    }
+    const permissions = await client.get<Record<string, Record<string, unknown>>>("/access/permissions");
+    const { privileges, extra } = checkPbsPrivileges(permissions);
+    const problem = pbsTokenProblem(input.tokenId, privileges, extra);
+    if (problem) return { ok: false, error: problem };
+    const datastores = (await client.get<Raw[]>("/admin/datastore").catch(() => [])).map((d) => String(d.store)).sort();
+    const warnings = [
+      ...pbsTokenWarnings(input.tokenId, privileges),
+      ...(datastores.length === 0 ? ["The token can't see any datastores. Give the user and the token the DatastoreAudit role on /."] : []),
+    ];
+    return {
+      ok: true,
+      kind: "pbs",
+      tls: trust,
+      tlsSummary:
+        trust.mode === "fingerprint"
+          ? "Pinned to its certificate fingerprint. Proxmox Backup Server's own certificate is valid for 1,000 years, so this only changes if you replace the certificate."
+          : "Its certificate is publicly trusted (ACME or a public CA).",
+      version: version.release ? `${version.version}.${version.release}` : version.version,
+      clusterName: null,
+      nodes: [],
+      datastores,
+      privileges,
+      privsep: null,
+      warnings,
+      suggestedName: probe.certificate.subject.split(".")[0] || input.host,
     };
   } catch (err) {
     return { ok: false, error: `The connection worked, but a check failed: ${message(err)}` };

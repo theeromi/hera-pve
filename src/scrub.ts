@@ -20,7 +20,7 @@ export interface ScrubResult {
 
 const DEFAULT_STORAGE = new Set(["local", "local-lvm", "local-zfs", "local-btrfs"]);
 const GENERIC_WORDS = new Set([
-  "pve", "pbs", "local", "lvm", "lvmthin", "thin", "zfs", "btrfs", "backup", "backups", "storage", "store", "data",
+  "pve", "pbs", "proxmox", "local", "lvm", "lvmthin", "thin", "zfs", "btrfs", "backup", "backups", "storage", "store", "data",
   "dump", "homelab", "nas", "ssd", "hdd", "nvme", "disk", "drive", "usb", "media", "render", "stack", "share",
   "lan", "home", "arpa", "internal", "localdomain", "com", "net", "org", "node", "server", "cluster", "datastore",
   "public", "private", "shared", "export", "exports", "volume", "volumes", "pool", "tank", "mnt", "var", "lib",
@@ -31,7 +31,7 @@ const PEM = /-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g;
 const FINGERPRINT = /(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){15,}(?![0-9A-Fa-f:])/g;
 const MAC = /(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}(?![0-9A-Fa-f:])/g;
 /** Values already in the ranges fakes come from pass through, so scrubbing is idempotent. */
-const ALREADY_FAKE_NAME = /^(server-[a-z]|node-\d+|store-\d+|datastore-\d+|guest-\d+|x\d+|cluster-\S+|example\d+\.internal|pbs-\d+\.example\.internal)$/i;
+const ALREADY_FAKE_NAME = /^(server-[a-z]|node-\d+|store-\d+|datastore-\d+|guest-\d+|job-\d+|x\d+|cluster-\S+|example\d+\.internal|pbs-\d+\.example\.internal)$/i;
 const ALREADY_FAKE = /^(02:00:00:00:|aa:aa:aa:aa:|00000000-0000-4000-8000-|10\.77\.|100\.100\.|203\.0\.|fe80::[0-9a-f]{1,4}$|fd00:db8::|2001:db8::)/i;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const IPV4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g;
@@ -50,7 +50,9 @@ export function scrubSnapshots(inputs: Snapshot[], level: ScrubLevel): { snapsho
   const scrubber = new Scrubber(level);
   for (const input of inputs) scrubber.learn(input);
   const snapshots = inputs.map((input) => {
-    const snapshot = scrubber.walk(structuredClone(input)) as Snapshot;
+    const clone = structuredClone(input);
+    scrubber.backupNotes(clone);
+    const snapshot = scrubber.walk(clone) as Snapshot;
     if (level === "fixture") {
       for (const conn of snapshot.connections) for (const task of conn.vzdumpTasks) task.log = [];
     }
@@ -61,7 +63,16 @@ export function scrubSnapshots(inputs: Snapshot[], level: ScrubLevel): { snapsho
 
 class Scrubber {
   readonly #level: ScrubLevel;
-  readonly #maps = { ip: new Map<string, string>(), mac: new Map<string, string>(), uuid: new Map<string, string>(), fp: new Map<string, string>() };
+  readonly #maps = {
+    ip: new Map<string, string>(),
+    mac: new Map<string, string>(),
+    uuid: new Map<string, string>(),
+    fp: new Map<string, string>(),
+    /** Proxmox VE's PBS user and each backup group's owner must keep matching each other. */
+    auth: new Map<string, string>(),
+  };
+  /** Guest names as Proxmox VE records them; a backup note that is one of these isn't free text. */
+  readonly #guestNames = new Set<string>();
   /** Exact values replaced only in name-like fields (a guest called "pbs" mustn't rewrite storage type "pbs"). */
   readonly #names = new Map<string, string>();
   /** Identifiers replaced wherever they appear as a whole token. */
@@ -69,7 +80,7 @@ class Scrubber {
   readonly #originals = new Set<string>();
   /** Every object key in the snapshot: Proxmox vocabulary, never identifying. */
   readonly #keys = new Set<string>();
-  readonly #counters = { server: 0, node: 0, store: 0, datastore: 0, guest: 0 };
+  readonly #counters = { server: 0, node: 0, store: 0, datastore: 0, guest: 0, job: 0 };
 
   constructor(level: ScrubLevel) {
     this.#level = level;
@@ -78,6 +89,10 @@ class Scrubber {
   learn(snapshot: Snapshot): void {
     const fixture = this.#level === "fixture";
     collectKeys(snapshot, this.#keys);
+    for (const conn of snapshot.connections) {
+      for (const g of conn.guests) this.#guestNames.add(g.name);
+      for (const b of conn.backups) if (b.guestName) this.#guestNames.add(b.guestName);
+    }
     const domains = new Set<string>();
     for (const conn of snapshot.connections) {
       for (const node of conn.nodes) {
@@ -93,9 +108,21 @@ class Scrubber {
     for (const domain of domains) for (const word of domain.split(".")) this.#word(word);
     if (!fixture) return;
 
-    for (const conn of snapshot.connections) {
-      if (!this.#tokens.has(conn.name.toLowerCase()) && !ALREADY_FAKE_NAME.test(conn.name)) {
+    for (const conn of [...snapshot.connections, ...(snapshot.backupServers ?? [])]) {
+      // A server called "pbs" keeps its name: replacing the word would also rewrite storage type "pbs".
+      if (!this.#tokens.has(conn.name.toLowerCase()) && !ALREADY_FAKE_NAME.test(conn.name) && !GENERIC_WORDS.has(conn.name.toLowerCase())) {
         this.#token(conn.name, `server-${String.fromCharCode(97 + this.#counters.server++)}`);
+      }
+    }
+    for (const server of snapshot.backupServers ?? []) {
+      for (const d of server.datastores) {
+        const parts = [d.name, ...(d.namespaces ?? []).flatMap((ns) => ns.split("/"))];
+        for (const part of parts) if (part && !this.#tokens.has(part.toLowerCase())) this.#token(part, `datastore-${++this.#counters.datastore}`);
+        if (typeof d.config?.path === "string") for (const segment of d.config.path.split("/")) this.#word(segment);
+      }
+      // Job ids are names someone chose ("omv-copy").
+      for (const job of Object.values(server.jobs).flat()) {
+        if (typeof job?.id === "string" && !/^job-\d+$/.test(job.id)) this.#token(job.id, `job-${++this.#counters.job}`);
       }
     }
     for (const conn of snapshot.connections) {
@@ -124,6 +151,21 @@ class Scrubber {
     }
   }
 
+  /**
+   * Backup notes on a backup server are usually the guest name (Proxmox VE's default
+   * notes template), but they're free text. Anything else is treated like VM notes.
+   */
+  backupNotes(snapshot: Snapshot): void {
+    const note = (text: unknown) => (typeof text !== "string" || !text.trim() || this.#guestNames.has(text) ? text : "[scrubbed notes]");
+    for (const server of snapshot.backupServers ?? []) {
+      for (const d of server.datastores) {
+        if (d.config && "comment" in d.config) d.config.comment = note(d.config.comment);
+        for (const snap of d.snapshots ?? []) if ("comment" in snap) snap.comment = note(snap.comment);
+      }
+      for (const job of Object.values(server.jobs).flat()) if (job && "comment" in job) job.comment = note(job.comment);
+    }
+  }
+
   walk(value: unknown, key = ""): unknown {
     if (typeof value === "string") return this.#string(value, key);
     if (Array.isArray(value)) return value.map((v) => this.walk(v, key));
@@ -144,14 +186,16 @@ class Scrubber {
     const fixture = this.#level === "fixture";
     if (key === "description") return value.trim() ? "[scrubbed notes]" : value;
     if (key === "pem") return "[scrubbed certificate]";
-    if (["sshkeys", "cipassword", "username"].includes(key)) return value ? "[scrubbed]" : value;
+    if (["sshkeys", "cipassword"].includes(key)) return value ? "[scrubbed]" : value;
+    if (key === "username" || key === "owner") return this.#authId(value);
     if (fixture && key === "ciuser") return "user";
     if (fixture && key === "tags") return "";
-    if (fixture && ["name", "hostname", "guestName"].includes(key) && this.#names.has(value)) return this.#names.get(value)!;
+    if (fixture && ["name", "hostname", "guestName", "comment"].includes(key) && this.#names.has(value)) return this.#names.get(value)!;
 
     let out = value.replace(PEM, "[scrubbed certificate]");
-    out = out.replace(FINGERPRINT, (m) => this.#fake(this.#maps.fp, m, (n) => `${"AA:".repeat(30)}${hex2(n >> 8)}:${hex2(n)}`));
-    out = out.replace(MAC, (m) => this.#fake(this.#maps.mac, m.toLowerCase(), (n) => `02:00:00:00:${hex2(n >> 8)}:${hex2(n)}`));
+    // Proxmox writes the same fingerprint in either case; one fake keeps them matching.
+    out = out.replace(FINGERPRINT, (m) => ALREADY_FAKE.test(m) ? m : this.#fake(this.#maps.fp, m.toLowerCase(), (n) => `${"AA:".repeat(30)}${hex2(n >> 8)}:${hex2(n)}`));
+    out = out.replace(MAC, (m) => ALREADY_FAKE.test(m) ? m : this.#fake(this.#maps.mac, m.toLowerCase(), (n) => `02:00:00:00:${hex2(n >> 8)}:${hex2(n)}`));
     if (fixture) out = out.replace(UUID, (m) => this.#fake(this.#maps.uuid, m.toLowerCase(), (n) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`));
     out = out.replace(IPV4, (m) => (isIP(m) === 4 ? this.#fake(this.#maps.ip, m, () => fakeV4(m, this.#maps.ip.size + 1)) : m));
     out = out.replace(IPV6, (m) => (isIP(m) === 6 && m !== "::1" && m !== "::" ? this.#fake(this.#maps.ip, m.toLowerCase(), (n) => fakeV6(m, n)) : m));
@@ -159,6 +203,20 @@ class Scrubber {
       out = replaceToken(out, original, replacement);
     }
     return out;
+  }
+
+  /**
+   * User and token names often name the host ("root@pam!pve-server1"). The token part
+   * and any user other than root@pam become fakes; a token keeps its user, because a
+   * PBS backup group owned by a user also accepts that user's tokens.
+   */
+  #authId(value: string): string {
+    if (!value || value.startsWith("[scrubbed")) return value;
+    const [user = "", token] = value.split("!");
+    const fakeUser = user === "root@pam" || /^user\d+@pve$/.test(user) ? user : this.#fake(this.#maps.auth, user, (n) => `user${n}@pve`);
+    if (token === undefined) return fakeUser;
+    const fakeToken = /^token\d+$/.test(token) ? token : this.#fake(this.#maps.auth, value, (n) => `token${n}`);
+    return `${fakeUser}!${fakeToken}`;
   }
 
   #fake(map: Map<string, string>, original: string, make: (n: number) => string): string {
@@ -176,12 +234,18 @@ class Scrubber {
     if (!original || ALREADY_FAKE_NAME.test(original) || this.#tokens.has(original.toLowerCase())) return;
     this.#tokens.set(original.toLowerCase(), replacement);
     this.#originals.add(original);
+    // PBS task ids escape names the systemd way: "homelab-omv" appears as "homelab\x2domv".
+    const escaped = systemdEscape(original);
+    if (escaped !== original) {
+      this.#tokens.set(escaped.toLowerCase(), systemdEscape(replacement));
+      this.#originals.add(escaped);
+    }
   }
 
   /** A distinctive part of an identifier, like a hardware model, replaced on its own too. */
   #word(word: string): void {
     const w = word.toLowerCase();
-    if (w.length >= 4 && /[a-z]/.test(w) && !GENERIC_WORDS.has(w) && !this.#keys.has(w) && !this.#tokens.has(w)) {
+    if (w.length >= 4 && /[a-z]/.test(w) && !/^example\d+$/.test(w) && !GENERIC_WORDS.has(w) && !this.#keys.has(w) && !this.#tokens.has(w)) {
       this.#token(w, `x${this.#tokens.size + 1}`);
     }
   }
@@ -198,14 +262,21 @@ function collectKeys(value: unknown, keys: Set<string>): void {
   }
 }
 
+// A whole token starts after a non-alphanumeric or after a systemd escape (\x3a), as in "store\x3ahomelab".
+const TOKEN_START = String.raw`(?<=^|[^A-Za-z0-9]|\\x[0-9A-Fa-f]{2})`;
+
 function replaceToken(text: string, original: string, replacement: string): string {
   const escaped = original.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text.replace(new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "gi"), replacement);
+  return text.replace(new RegExp(`${TOKEN_START}${escaped}(?![A-Za-z0-9])`, "gi"), replacement);
+}
+
+function systemdEscape(text: string): string {
+  return text.replace(/-/g, "\\x2d").replace(/:/g, "\\x3a");
 }
 
 function containsToken(haystack: string, needle: string): boolean {
   const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(haystack);
+  return new RegExp(`${TOKEN_START}${escaped}(?![a-z0-9])`).test(haystack);
 }
 
 function fakeV4(ip: string, n: number): string {

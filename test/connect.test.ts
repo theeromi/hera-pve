@@ -66,7 +66,7 @@ beforeEach(async () => {
 });
 afterEach(() => pve.stop());
 
-const input = (extra: Partial<Parameters<typeof testConnection>[0]> = {}) => ({ host: "127.0.0.1", port: pve.port, tokenId: TOKEN_ID, tokenSecret: SECRET, ...extra });
+const input = (extra: Partial<Parameters<typeof testConnection>[0]> = {}) => ({ kind: "pve" as const, host: "127.0.0.1", port: pve.port, tokenId: TOKEN_ID, tokenSecret: SECRET, ...extra });
 
 describe("adding a server", () => {
   test("probing reads the certificate and sends nothing", async () => {
@@ -85,7 +85,7 @@ describe("adding a server", () => {
 
   test("a confirmed fingerprint leads to trusting the cluster CA read over the pinned connection", async () => {
     const result = await testConnection(input({ fingerprint: FINGERPRINT }));
-    expect(result).toMatchObject({ ok: true, pveVersion: "9.2.21", nodes: ["pve"], privsep: 1, suggestedName: "pve", privileges: AUDITOR });
+    expect(result).toMatchObject({ ok: true, kind: "pve", version: "9.2.21", nodes: ["pve"], privsep: 1, suggestedName: "pve", privileges: AUDITOR });
     if (!result.ok) throw new Error(result.error);
     expect(result.tls).toEqual({ mode: "ca", ca: CA, servername: undefined });
     expect(result.tlsSummary).toMatch(/^Trusts its cluster CA/);
@@ -115,8 +115,48 @@ describe("adding a server", () => {
   test("nothing listening on the port gets a hint about the Proxmox ports", async () => {
     const port = pve.port;
     await pve.stop();
-    await expect(probeCertificate("127.0.0.1", port)).rejects.toThrow(/ECONNREFUSED.*Proxmox VE uses port 8006; a Proxmox Backup Server uses 8007/);
+    await expect(probeCertificate("127.0.0.1", port)).rejects.toThrow(/ECONNREFUSED.*Proxmox VE uses port 8006 and Proxmox Backup Server 8007/);
     await pve.start();
+  });
+});
+
+describe("adding a Proxmox Backup Server", () => {
+  const PBS_TOKEN = "hera-audit@pbs!scan";
+  let pbs: Server;
+  let port = 0;
+  const seen: Array<string | undefined> = [];
+
+  beforeEach(async () => {
+    seen.length = 0;
+    pbs = createServer({ key: KEY, cert: CERT }, (req, res) => {
+      seen.push(req.headers.authorization);
+      // PBS separates the token ID and secret with a colon, where Proxmox VE uses "=".
+      if (req.headers.authorization !== `PBSAPIToken=${PBS_TOKEN}:${SECRET}`) {
+        res.writeHead(401).end("{}");
+        return;
+      }
+      const path = (req.url ?? "").replace(/^\/api2\/json/, "");
+      const data: Record<string, unknown> = {
+        "/version": { version: "4.2", release: "8" },
+        "/access/permissions": { "/": { "Datastore.Audit": true } },
+        "/admin/datastore": [{ store: "homelab" }],
+      };
+      res.writeHead(path in data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify({ data: data[path] ?? null }));
+    });
+    await new Promise<void>((r) => pbs.listen(0, "127.0.0.1", r));
+    port = (pbs.address() as AddressInfo).port;
+  });
+  afterEach(() => {
+    pbs.closeAllConnections();
+    return new Promise<void>((r) => pbs.close(() => r()));
+  });
+
+  test("tests the token with the PBS header and keeps the fingerprint pin", async () => {
+    const result = await testConnection({ kind: "pbs", host: "127.0.0.1", port, tokenId: PBS_TOKEN, tokenSecret: SECRET, fingerprint: FINGERPRINT });
+    expect(result).toMatchObject({ ok: true, kind: "pbs", version: "4.2.8", datastores: ["homelab"], privileges: ["Datastore.Audit"], warnings: [] });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.tls).toEqual({ mode: "fingerprint", fingerprint: FINGERPRINT.replaceAll(":", "").toLowerCase() });
+    expect(seen.every((h) => h?.startsWith("PBSAPIToken="))).toBe(true);
   });
 });
 

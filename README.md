@@ -15,6 +15,7 @@ It runs as one small container on your own network. It can't change anything in 
 - **Changes.** Every scan is compared with the one before: guests added, resized, migrated or removed, Proxmox upgrades and reboots, backup jobs edited, and findings opened or resolved.
 - **A clear inventory** of every VM and container across all your servers: IPs, OS, size, and when each was last backed up.
 - **Several servers**, whether standalone or clustered, scanned in parallel every 6 hours.
+- **Proxmox Backup Server, too (optional).** Connect your PBS and HERA-PVE checks that each guest's backups are still there and passed verification. It also flags guests from different servers that share a backup group, and datastores with no verify job or no garbage collection. Recovery sheets then skip a backup that's been deleted or is damaged.
 
 ## Install (Docker)
 
@@ -51,6 +52,15 @@ In a Proxmox **LXC**, turn on *Options → Features → nesting* (and *keyctl* f
 
    The first scan starts straight away.
 
+6. **Optional: add your Proxmox Backup Server** the same way. Choose *Backup Server* in Setup → Add a server, then on the PBS, as root:
+   ```bash
+   proxmox-backup-manager user create hera-audit@pbs
+   proxmox-backup-manager acl update / DatastoreAudit --auth-id hera-audit@pbs
+   proxmox-backup-manager user generate-token hera-audit@pbs scan
+   proxmox-backup-manager acl update / DatastoreAudit --auth-id 'hera-audit@pbs!scan'
+   ```
+   The fingerprint to compare is on the PBS dashboard under *Show Fingerprint*.
+
 ### Upgrading
 
 ```bash
@@ -85,6 +95,7 @@ HERA-PVE is meant for your LAN. For remote access, use Tailscale or a VPN. If yo
 ### What a read-only token can and can't see
 
 - **Backups come from Proxmox's backup task logs.** Proxmox doesn't let a read-only token list backup files, so HERA-PVE reads the last 60 days of task logs instead. They show which guest was backed up, when, to which storage, and the exact archive or PBS snapshot.
+- **Backup Server tokens get `DatastoreAudit`, not `Audit`.** PBS's `Audit` role includes `Sys.Audit`, which can read the server's system report, and that report contains the stored passwords of any remote it syncs with. HERA-PVE doesn't need it, and warns if a token has it.
 - **Guest IPs and OS** need Proxmox VE 9. On Proxmox VE 8, reading them needs a permission that also allows running commands inside guests, so HERA-PVE doesn't ask for it. It uses container interfaces and static IPs instead.
 
 ## Configuration
