@@ -29,6 +29,13 @@ export function dateTime(date: string | number): string {
   return new Date(typeof date === "number" ? date * 1000 : date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** "Oct 15, 10:30 PM" this year, with the year for older dates: short enough for a table column. */
+export function shortDateTime(date: number): string {
+  const d = new Date(date * 1000);
+  const year = d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" as const };
+  return d.toLocaleString(undefined, { month: "short", day: "numeric", ...year, hour: "numeric", minute: "2-digit" });
+}
+
 export function day(date: string | number): string {
   return new Date(typeof date === "number" ? date * 1000 : date).toLocaleDateString(undefined, { dateStyle: "medium" });
 }

@@ -96,7 +96,8 @@ describe("the lab API", () => {
 
   test("overview counts the lab", async () => {
     const o = (await get("/api/overview")).json() as OverviewDto;
-    expect(o.counts).toEqual({ servers: 3, nodes: 3, vms: 10, containers: 3, templates: 0 });
+    expect(o.counts).toEqual({ servers: 3, backupServers: 0, nodes: 3, vms: 10, containers: 3, templates: 0 });
+    expect(o.backupServers).toEqual([]);
     expect(o.findings).toEqual({ critical: 1, high: 12, medium: 6, low: 14 });
     expect(o.servers.map((s) => [s.name, s.guests, s.backedUpRecently])).toEqual([
       ["server-a", 6, 4],
@@ -104,6 +105,20 @@ describe("the lab API", () => {
       ["server-c", 4, 0],
     ]);
     expect(o.topFindings[0]?.ruleId).toBe("no-recent-backup");
+  });
+
+  test("overview lists backup servers and their datastores", async () => {
+    const withPbs = JSON.parse(readFileSync(new URL("./fixtures/lab-pbs.scrubbed.json", import.meta.url), "utf8")) as Snapshot;
+    storeSnapshot(db, withPbs, "import");
+    const o = (await get("/api/overview")).json() as OverviewDto;
+    expect(o.counts.backupServers).toBe(1);
+    const [pbs] = o.backupServers;
+    expect(pbs).toMatchObject({ status: "ok", version: "4.2.8", findings: { critical: 0, high: 0, medium: 0, low: 0 } });
+    expect(pbs!.datastores.map((d) => [d.name, d.backups, d.verified, d.failed, d.copyOf])).toEqual([
+      ["datastore-1", 112, 66, 0, null],
+      ["datastore-3", 112, 69, 0, "datastore-1"],
+    ]);
+    expect(pbs!.datastores.every((d) => d.totalBytes! > d.usedBytes! && d.usedBytes! > 0)).toBe(true);
   });
 
   test("security headers are set", async () => {

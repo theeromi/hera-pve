@@ -62,7 +62,10 @@ export function Overview() {
       <div className="tiles">
         <Link to="/setup" className="tile">
           <span className="tile-value">{data.counts.servers}</span>
-          <span className="tile-label">{data.counts.servers === 1 ? "server" : "servers"}</span>
+          <span className="tile-label">
+            {data.counts.servers === 1 ? "server" : "servers"}
+            {data.counts.backupServers ? ` · ${plural(data.counts.backupServers, "backup server")}` : ""}
+          </span>
         </Link>
         <Link to="/guests" className="tile">
           <span className="tile-value">{guests}</span>
@@ -123,6 +126,70 @@ export function Overview() {
               </tbody>
             </table>
           </Card>
+
+          {data.backupServers.length ? (
+            <Card title="Backup servers" actions={<Link to="/storage">Details</Link>}>
+              {data.backupServers.map((b) => (
+                <div key={b.id} className="backup-server">
+                  <div className="store-line-head">
+                    <span>
+                      <strong>{b.name}</strong> <span className="muted small">{b.host}</span>
+                    </span>
+                    <span className="chips">
+                      {b.status === "failed" ? <Pill tone="bad">not scanned</Pill> : <span className="muted small">PBS {b.version}</span>}
+                      {SEVERITIES.filter((sev) => b.findings[sev]).map((sev) => (
+                        <SeverityChip key={sev} severity={sev} count={b.findings[sev]} />
+                      ))}
+                    </span>
+                  </div>
+                  {b.failure ? <p className="small text-bad">{b.failure.split("\n")[0]}</p> : null}
+                  {b.datastores.length ? (
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Datastore</th>
+                          <th>Backups</th>
+                          <th>Used</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {b.datastores.map((d) => (
+                          <tr key={d.name}>
+                            <td>
+                              <strong>{d.name}</strong>
+                              {d.copyOf ? <div className="muted small">copy of {d.copyOf}</div> : null}
+                            </td>
+                            <td>
+                              {d.backups} stored
+                              <div className="muted small">
+                                {d.verified} verified
+                                {d.failed ? (
+                                  <>
+                                    {" "}
+                                    <Pill tone="bad">{d.failed} failed</Pill>
+                                  </>
+                                ) : null}
+                              </div>
+                            </td>
+                            <td>
+                              {d.totalBytes && d.usedBytes !== null ? (
+                                <>
+                                  {((d.usedBytes / d.totalBytes) * 100).toFixed(0)}% of {bytes(d.totalBytes)}
+                                  <UsageBar pct={(d.usedBytes / d.totalBytes) * 100} />
+                                </>
+                              ) : (
+                                "–"
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : null}
+                </div>
+              ))}
+            </Card>
+          ) : null}
 
           <Card title="Storage" actions={<Link to="/storage">All storage</Link>}>
             {data.stores.map((s) => (

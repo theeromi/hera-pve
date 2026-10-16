@@ -4,7 +4,7 @@ import { api, useApi } from "../api.ts";
 import { FindingCard } from "../components/FindingCard.tsx";
 import { RecoverySheetView } from "../components/RecoverySheetView.tsx";
 import { Card, Empty, ErrorBox, Loading, PageHeader, Pill, StatusPill } from "../components/ui.tsx";
-import { bytes, dateTime, day, guestPath } from "../format.ts";
+import { bytes, dateTime, day, guestPath, shortDateTime } from "../format.ts";
 import { Link } from "../router.tsx";
 
 export function Guest({ conn, vmid }: { conn: string; vmid: string }) {
@@ -76,7 +76,7 @@ export function Guest({ conn, vmid }: { conn: string; vmid: string }) {
           </Card>
 
           <Card title="Backups">
-            <p className="small">
+            <p className="small wrap-anywhere">
               {data.backupJobs.enabled.length ? (
                 <>In backup job {data.backupJobs.enabled.join(", ")}.</>
               ) : (
@@ -99,12 +99,13 @@ export function Guest({ conn, vmid }: { conn: string; vmid: string }) {
                 <tbody>
                   {data.backups.slice(0, 12).map((b) => (
                     <tr key={`${b.at}:${b.archive}`}>
-                      <td className="small nowrap">{dateTime(b.at)}</td>
-                      <td title={b.error}>
+                      <td className="small nowrap">{shortDateTime(b.at)}</td>
+                      <td title={b.onServer === false ? "No longer on the backup server, usually removed by its retention (prune) settings." : b.error}>
                         {b.status !== "ok" ? (
                           <Pill tone="bad">{b.status}</Pill>
                         ) : b.onServer === false ? (
-                          <Pill tone="warn">gone from PBS</Pill>
+                          // Retention removing old backups is normal; the "Newest backup is gone" rule flags the case that isn't.
+                          <Pill>pruned</Pill>
                         ) : (
                           <Pill tone="ok">ok</Pill>
                         )}

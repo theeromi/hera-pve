@@ -110,6 +110,10 @@ code {
 .break {
   word-break: break-all;
 }
+/* Long unbroken ids, like backup job ids, wrap only where they must. */
+.wrap-anywhere {
+  overflow-wrap: anywhere;
+}
 .text-bad {
   color: var(--critical);
 }
@@ -117,7 +121,8 @@ code {
 /* Shell */
 .shell {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  /* minmax(0, …): a wide table scrolls in its own box instead of stretching the page. */
+  grid-template-columns: 220px minmax(0, 1fr);
   min-height: 100vh;
 }
 .sidebar {
@@ -182,6 +187,7 @@ code {
   padding: 26px 30px 60px;
   max-width: 1400px;
   width: 100%;
+  min-width: 0;
 }
 
 /* Page */
@@ -235,6 +241,8 @@ code {
   padding: 16px 18px;
   box-shadow: var(--shadow);
   min-width: 0;
+  /* A table wider than the card scrolls inside it instead of spilling past the border. */
+  overflow-x: auto;
 }
 .card-head {
   display: flex;
@@ -904,6 +912,10 @@ ul.plain li {
   .print-page {
     padding: 0;
   }
+  /* Paper can't scroll: let a wide table show in full rather than be cut off. */
+  .card {
+    overflow: visible;
+  }
 }
 
 /* Small screens */
@@ -955,4 +967,33 @@ ul.plain li {
   .recovery-facts dl {
     grid-template-columns: 1fr;
   }
+  .card {
+    padding: 14px 12px;
+  }
+  .pill {
+    padding: 1px 6px;
+  }
+}
+
+/* Narrow content: up to here the sidebar still takes 220px, so this starts above the phone breakpoint. */
+@media (max-width: 900px) {
+  /* Let headers like "Backed up ≤ 7 days", dates and sizes wrap so tables fit without scrolling. */
+  .table th,
+  .table td.nowrap {
+    white-space: normal;
+  }
+  .table th,
+  .table td {
+    padding: 7px 6px;
+  }
+}
+
+/* Backup servers on the Overview */
+.backup-server + .backup-server {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.backup-server .table {
+  margin-top: 6px;
 }

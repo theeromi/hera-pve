@@ -23,6 +23,7 @@ import type {
   SeverityCounts,
   StoreDto,
   DatastoreDto,
+  BackupServerSummary,
 } from "./dto.ts";
 
 export interface Latest {
@@ -78,10 +79,11 @@ export function overview(db: Database, latest: Latest | undefined, schedule: { n
     return {
       ...base,
       scan: null,
-      counts: { servers: 0, nodes: 0, vms: 0, containers: 0, templates: 0 },
+      counts: { servers: 0, backupServers: 0, nodes: 0, vms: 0, containers: 0, templates: 0 },
       findings: { critical: 0, high: 0, medium: 0, low: 0 },
       muted: 0,
       servers: [],
+      backupServers: [],
       topFindings: [],
       stores: [],
       changes: null,
@@ -96,6 +98,7 @@ export function overview(db: Database, latest: Latest | undefined, schedule: { n
     scan: scanInfo(record),
     counts: {
       servers: snapshot.connections.length,
+      backupServers: snapshot.backupServers?.length ?? 0,
       nodes: lab.connections.reduce((n, c) => n + c.nodes.length, 0),
       vms: guests.filter((g) => g.type === "qemu" && !g.template).length,
       containers: guests.filter((g) => g.type === "lxc" && !g.template).length,
@@ -104,9 +107,35 @@ export function overview(db: Database, latest: Latest | undefined, schedule: { n
     findings: countBySeverity(findings),
     muted: findings.filter((f) => f.muted).length,
     servers: snapshot.connections.map((c) => serverSummary(lab, c, findings)),
+    backupServers: (snapshot.backupServers ?? []).map((b) => backupServerSummary(b, findings, Date.parse(snapshot.scannedAt) / 1000)),
     topFindings: findings.filter((f) => !f.muted && (f.severity === "critical" || f.severity === "high")).slice(0, 6),
     stores: stores(lab).slice(0, 6),
     changes: changes ? { headline: headline(changes), count: changes.changes.length, fromScannedAt: changes.fromScannedAt } : null,
+  };
+}
+
+function backupServerSummary(b: BackupServerSnapshot, findings: FindingDto[], scannedAt: number): BackupServerSummary {
+  return {
+    id: b.id,
+    name: b.name,
+    host: b.host,
+    version: b.version,
+    status: b.status,
+    failure: b.failure,
+    datastores: b.datastores.map((d) => {
+      const view = datastoreView(b, d, scannedAt);
+      const total = Number(d.usage?.total);
+      return {
+        name: d.name,
+        backups: view.backups,
+        verified: view.verified,
+        failed: view.failed,
+        usedBytes: total > 0 ? Number(d.usage?.used) : null,
+        totalBytes: total > 0 ? total : null,
+        copyOf: view.syncedFrom?.source ?? null,
+      };
+    }),
+    findings: countBySeverity(findings.filter((f) => f.target.connectionId === b.id)),
   };
 }
 

@@ -48,6 +48,26 @@ export interface ServerSummary {
   findings: SeverityCounts;
 }
 
+export interface BackupServerSummary {
+  id: string;
+  name: string;
+  host: string;
+  version: string | null;
+  status: "ok" | "failed";
+  failure?: string;
+  datastores: Array<{
+    name: string;
+    backups: number;
+    verified: number;
+    failed: number;
+    usedBytes: number | null;
+    totalBytes: number | null;
+    /** The datastore this one is a sync copy of, if any. */
+    copyOf: string | null;
+  }>;
+  findings: SeverityCounts;
+}
+
 export interface StoreDto {
   key: string;
   names: Array<{ connectionName: string; storage: string; node: string; type: string }>;
@@ -82,10 +102,11 @@ export interface OverviewDto {
   scan: ScanInfo | null;
   nextScanAt: string | null;
   scanning: boolean;
-  counts: { servers: number; nodes: number; vms: number; containers: number; templates: number };
+  counts: { servers: number; backupServers: number; nodes: number; vms: number; containers: number; templates: number };
   findings: SeverityCounts;
   muted: number;
   servers: ServerSummary[];
+  backupServers: BackupServerSummary[];
   topFindings: FindingDto[];
   stores: StoreDto[];
   changes: { headline: string; count: number; fromScannedAt: string } | null;
