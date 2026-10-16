@@ -4,7 +4,7 @@
 ARG NODE_VERSION=24.21.0
 
 # Build the web UI.
-FROM node:${NODE_VERSION}-alpine AS build
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS build
 WORKDIR /app
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
@@ -15,8 +15,9 @@ COPY src ./src
 COPY web ./web
 RUN pnpm build
 
-# Runtime dependencies only.
-FROM node:${NODE_VERSION}-alpine AS deps
+# Runtime dependencies only. Fastify is plain JavaScript, so like the UI build this runs once on the
+# build machine and the same files go into the amd64 and arm64 images.
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS deps
 WORKDIR /app
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable

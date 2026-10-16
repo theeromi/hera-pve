@@ -1,10 +1,12 @@
 # HERA-PVE. Start with `docker compose up -d`, then open http://<this-host>:8080.
 # The first-run setup code is in `docker compose logs hera-pve`.
+# Upgrade with `docker compose pull && docker compose up -d`.
 
 services:
   hera-pve:
-    build: .
-    image: hera-pve:latest
+    image: ghcr.io/theeromi/hera-pve:latest
+    # To build from a copy of the source instead, uncomment `build` and run `docker compose up -d --build`.
+    # build: .
     container_name: hera-pve
     restart: unless-stopped
     ports:

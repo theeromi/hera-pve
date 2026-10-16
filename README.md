@@ -22,12 +22,11 @@ You need a Linux machine, VM or LXC with Docker and Docker Compose that can reac
 
 In a Proxmox **LXC**, turn on *Options → Features → nesting* (and *keyctl* for an unprivileged container) so Docker can run inside it.
 
-1. **Get HERA-PVE and start it.**
+1. **Get HERA-PVE and start it.** Make an empty folder, save [`docker-compose.yml`](docker-compose.yml) in it, and set `TZ` in that file to your time zone, so scans run at 00:00, 06:00, 12:00 and 18:00 your time. Then:
    ```bash
-   git clone <this repository> hera-pve && cd hera-pve
-   docker compose up -d --build
+   docker compose up -d
    ```
-   Set `TZ` in `docker-compose.yml` to your time zone first, so scans run at 00:00, 06:00, 12:00 and 18:00 your time.
+   This downloads the image from `ghcr.io/theeromi/hera-pve`, built for both x86 (amd64) and ARM (arm64) machines.
 
 2. **Find the one-time setup code.**
    ```bash
@@ -55,10 +54,10 @@ In a Proxmox **LXC**, turn on *Options → Features → nesting* (and *keyctl* f
 ### Upgrading
 
 ```bash
-git pull && docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
 
-Your data stays in the `hera-data` volume.
+Your data stays in the `hera-data` volume. `:latest` is the newest release; pin a version such as `:0.1.0` in `docker-compose.yml` to upgrade only when you choose.
 
 ### Back up HERA-PVE itself
 
@@ -114,5 +113,17 @@ pnpm typecheck
 ```
 
 There are also command-line tools: `pnpm scan`, `pnpm report [--redact]`, `pnpm changes` and `pnpm scans`.
+
+To run your own build in Docker, uncomment `build: .` in `docker-compose.yml` and run `docker compose up -d --build`.
+
+### Releases
+
+Every push to `main` is tested and published as `ghcr.io/theeromi/hera-pve:main`. To release, set the same version in `package.json` and `PRODUCT_VERSION` in `src/product.ts`, commit, then tag it:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+That publishes `:0.1.0`, `:0.1` and `:latest`. The workflow refuses a tag that doesn't match the version in the code.
 
 Servers can be configured in `.env` instead of the UI; see `.env.example`.
