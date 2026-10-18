@@ -1,4 +1,4 @@
-import { argon2, createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { argon2, createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import type { Database } from "../db/database.ts";
 
@@ -68,6 +68,25 @@ export async function changePassword(db: Database, userId: number, password: str
   db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(await hashPassword(password), userId);
   // Every other session ends; the caller issues a fresh one.
   db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+}
+
+/**
+ * For a forgotten login: gives the admin account a new random password and logs out
+ * every session. Undefined when no account exists yet (first-run setup still applies).
+ */
+export async function resetLogin(db: Database): Promise<{ username: string; password: string } | undefined> {
+  const user = db.prepare("SELECT id, username FROM users ORDER BY id LIMIT 1").get() as User | undefined;
+  if (!user) return undefined;
+  const password = temporaryPassword();
+  await changePassword(db, user.id, password);
+  return { username: user.username, password };
+}
+
+/** Easy to type from a terminal: 4 groups of 5, without look-alikes (0/o, 1/l/i). About 99 bits. */
+function temporaryPassword(): string {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  const group = () => Array.from({ length: 5 }, () => alphabet[randomInt(alphabet.length)]).join("");
+  return [group(), group(), group(), group()].join("-");
 }
 
 export function passwordProblem(password: unknown): string | undefined {

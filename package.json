@@ -18,6 +18,7 @@
     "scans": "node --env-file-if-exists=.env src/cli/scans.ts",
     "import-json": "node --env-file-if-exists=.env src/cli/import.ts",
     "scrub": "node --env-file-if-exists=.env src/cli/scrub.ts",
+    "reset-login": "node --env-file-if-exists=.env src/cli/reset-login.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web"
   },

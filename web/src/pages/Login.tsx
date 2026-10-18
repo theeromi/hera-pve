@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { SessionDto } from "../../../src/server/dto.ts";
 import { api } from "../api.ts";
-import { ErrorBox } from "../components/ui.tsx";
+import { CommandBlock, ErrorBox } from "../components/ui.tsx";
 
 export function Login({ firstRun, onDone }: { firstRun: boolean; onDone: (s: SessionDto) => void }) {
   const [code, setCode] = useState("");
@@ -65,6 +65,13 @@ export function Login({ firstRun, onDone }: { firstRun: boolean; onDone: (s: Ses
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? "…" : firstRun ? "Create account" : "Log in"}
         </button>
+        {firstRun ? null : (
+          <details className="small muted">
+            <summary>Forgot your login?</summary>
+            <p>Run this where HERA-PVE is installed. It shows your username and sets a temporary password.</p>
+            <CommandBlock where="On the machine running HERA-PVE" lines={["docker exec hera-pve node src/cli/reset-login.ts"]} />
+          </details>
+        )}
       </form>
     </div>
   );

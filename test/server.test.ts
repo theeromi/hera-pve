@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { ConnectionConfig } from "../src/config.ts";
 import { openDatabase, type Database } from "../src/db/database.ts";
 import { buildApp } from "../src/server/app.ts";
+import { MIN_PASSWORD_LENGTH, resetLogin } from "../src/server/auth.ts";
 import type { GuestDetailDto, OverviewDto } from "../src/server/dto.ts";
 import { storeSnapshot } from "../src/service.ts";
 import type { Snapshot } from "../src/snapshot.ts";
@@ -77,6 +78,18 @@ describe("first run and login", () => {
     expect(changed.statusCode).toBe(200);
     expect((await app.inject({ url: "/api/overview", headers: { cookie: second } })).statusCode).toBe(401);
     expect((await post("/api/login", { username: "admin", password: "another long password" })).statusCode).toBe(200);
+  });
+
+  test("a forgotten login is reset from the command line: new password, every session ended", async () => {
+    expect(await resetLogin(db)).toBeUndefined(); // no account yet: first-run setup still applies
+    const cookie = await setup();
+    const reset = await resetLogin(db);
+    expect(reset?.username).toBe("admin");
+    expect(reset!.password).toMatch(/^[a-z2-9]{5}(-[a-z2-9]{5}){3}$/);
+    expect(reset!.password.length).toBeGreaterThanOrEqual(MIN_PASSWORD_LENGTH);
+    expect((await app.inject({ url: "/api/overview", headers: { cookie } })).statusCode).toBe(401);
+    expect((await post("/api/login", { username: "admin", password: PASSWORD })).statusCode).toBe(401);
+    expect((await post("/api/login", { username: "admin", password: reset!.password })).statusCode).toBe(200);
   });
 
   test("logging out ends the session", async () => {

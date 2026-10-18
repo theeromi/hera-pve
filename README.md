@@ -69,6 +69,16 @@ docker compose pull && docker compose up -d
 
 Your data stays in the `hera-data` volume. `:latest` is the newest release; pin a version such as `:0.1.0` in `docker-compose.yml` to upgrade only when you choose.
 
+### Forgot your login?
+
+On the machine running HERA-PVE:
+
+```bash
+docker exec hera-pve node src/cli/reset-login.ts
+```
+
+It prints your username and a new temporary password, and logs out every session. Log in with them, then set your own password under Settings → Account. Your servers, scan history and notes aren't touched.
+
 ### Back up HERA-PVE itself
 
 Back up the `hera-data` volume. It holds the database (scan history, notes, settings) and `secret.key`, which decrypts the stored tokens. To keep that key out of the volume, set `HERA_SECRET_KEY` instead; generate one with `openssl rand -hex 32`.
