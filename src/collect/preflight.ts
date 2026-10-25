@@ -1,3 +1,5 @@
+import { shellArg } from "../rules/shell.ts";
+
 // Checks that run before a connection is scanned: is the token read-only, and
 // is this Proxmox version one we should warn about?
 
@@ -37,11 +39,11 @@ export function readOnlyFixHelp(tokenId: string): string {
   const [user, token] = tokenId.split("!");
   return [
     "Give the token only the PVEAuditor role. On the Proxmox node, as root:",
-    `  pveum user token permissions ${user} ${token}     # shows what it holds now`,
-    `  pveum acl modify / --users ${user} --roles PVEAuditor`,
-    `  pveum acl modify / --tokens '${tokenId}' --roles PVEAuditor`,
+    `  pveum user token permissions ${shellArg(user!)} ${shellArg(token!)}     # shows what it holds now`,
+    `  pveum acl modify / --users ${shellArg(user!)} --roles PVEAuditor`,
+    `  pveum acl modify / --tokens ${shellArg(tokenId)} --roles PVEAuditor`,
     "Then remove any other roles granted to the user or token (Datacenter > Permissions in the web UI),",
-    `and keep privilege separation on: pveum user token modify ${user} ${token} --privsep 1`,
+    `and keep privilege separation on: pveum user token modify ${shellArg(user!)} ${shellArg(token!)} --privsep 1`,
   ].join("\n");
 }
 

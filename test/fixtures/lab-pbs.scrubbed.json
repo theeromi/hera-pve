@@ -18,7 +18,7 @@
       "pveVersion": "9.2.21",
       "clusterName": null,
       "token": {
-        "id": "x60-audit@pve!scan",
+        "id": "user1@pve!token2",
         "privsep": 1,
         "privileges": [
           "Datastore.Audit",
@@ -4749,7 +4749,7 @@
           "mode": "snapshot",
           "notes-template": "{{guestname}}",
           "enabled": 1,
-          "comment": "PBS incremental -> x57",
+          "comment": "[scrubbed notes]",
           "notification-mode": "notification-system",
           "id": "00000000-0000-4000-8000-000000000008",
           "next-run": 1792204200
@@ -5491,7 +5491,7 @@
       "pveVersion": "9.2.21",
       "clusterName": null,
       "token": {
-        "id": "x60-audit@pve!scan",
+        "id": "user1@pve!token2",
         "privsep": 1,
         "privileges": [
           "Datastore.Audit",
@@ -9655,7 +9655,7 @@
           "taskEnd": 1787370745,
           "startedAtLocal": "2026-08-21 23:52:23",
           "guestName": "guest-08",
-          "error": "VM 100 qmp command 'backup' failed - backup connect failed: command error: backup owner check failed (root@pam!node-1 != root@pam!pve-datastore-2)",
+          "error": "VM 100 qmp command 'backup' failed - backup connect failed: command error: backup owner check failed (root@pam!token3 != root@pam!token4)",
           "connectionId": "pve2"
         },
         {
@@ -9671,7 +9671,7 @@
           "taskEnd": 1787370745,
           "startedAtLocal": "2026-08-21 23:52:24",
           "guestName": "guest-09",
-          "error": "VM 101 qmp command 'backup' failed - backup connect failed: command error: backup owner check failed (root@pam!node-1 != root@pam!pve-datastore-2)",
+          "error": "VM 101 qmp command 'backup' failed - backup connect failed: command error: backup owner check failed (root@pam!token3 != root@pam!token4)",
           "connectionId": "pve2"
         },
         {
@@ -9687,7 +9687,7 @@
           "taskEnd": 1787370745,
           "startedAtLocal": "2026-08-21 23:52:24",
           "guestName": "guest-10",
-          "error": "VM 102 qmp command 'backup' failed - backup connect failed: command error: backup owner check failed (root@pam!node-1 != root@pam!pve-datastore-2)",
+          "error": "VM 102 qmp command 'backup' failed - backup connect failed: command error: backup owner check failed (root@pam!token3 != root@pam!token4)",
           "connectionId": "pve2"
         }
       ],
@@ -9701,7 +9701,7 @@
           "schedule": "01:00",
           "next-run": 1792213200,
           "notes-template": "{{guestname}}",
-          "comment": "Nightly PBS backup - migrated VMs (datastore-2 ns)",
+          "comment": "[scrubbed notes]",
           "enabled": 1,
           "storage": "store-4",
           "prune-backups": {
@@ -10337,7 +10337,7 @@
       "pveVersion": "9.2.21",
       "clusterName": null,
       "token": {
-        "id": "x60-audit@pve!scan",
+        "id": "user1@pve!token2",
         "privsep": 1,
         "privileges": [
           "Datastore.Audit",
@@ -11658,7 +11658,7 @@
         },
         {
           "notes-template": "{{guestname}}",
-          "comment": "PBS off-x65 backup (namespace datastore-2) - retention managed on PBS",
+          "comment": "[scrubbed notes]",
           "next-run": 1792202400,
           "schedule": "22:00",
           "enabled": 0,
@@ -11887,7 +11887,7 @@
       "version": "4.2.8",
       "fingerprint": "AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:00:03",
       "token": {
-        "id": "x60-audit@pbs!scan",
+        "id": "user5@pbs!token6",
         "privileges": [
           "Datastore.Audit"
         ]

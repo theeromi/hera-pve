@@ -31,6 +31,10 @@ test("the backup server scan never calls endpoints that leak secrets or touch ha
   // /report includes remote.cfg (stored remote credentials) with only Sys.Audit; remote scans log in
   // to the remote with those credentials; tape status endpoints lock the drive and send it commands.
   const source = readFileSync(fileURLToPath(new URL("../src/collect/scan-pbs.ts", import.meta.url)), "utf8");
-  const code = source.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
+  // Comments explain what's avoided, and import paths ("./scan-connection.ts") aren't endpoints.
+  const code = source
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//") && !line.startsWith("import "))
+    .join("\n");
   for (const forbidden of ["/report", "/certificates", "/config/remote", "/tape", "/scan"]) expect(code).not.toContain(forbidden);
 });

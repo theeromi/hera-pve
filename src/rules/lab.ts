@@ -74,6 +74,7 @@ export class Lab {
 
   /** Proxmox Backup Servers that scanned successfully. */
   readonly backupServers: BackupServerSnapshot[];
+  #groups: ReturnType<Lab["backupGroups"]> | undefined;
 
   constructor(snapshot: Snapshot) {
     this.snapshot = snapshot;
@@ -255,7 +256,7 @@ export class Lab {
       for (const b of this.pbsBackups(target)) {
         if (b.type !== type || b.id !== String(guest.vmid)) continue;
         if (target.owner && b.owner && !ownerMatches(b.owner, target.owner)) continue;
-        if (b.comment && guest.name && !b.comment.toLowerCase().includes(guest.name.toLowerCase())) continue;
+        if (b.comment && guest.name && !noteNames(b.comment, guest.name)) continue;
         const key = `${b.server.id}/${b.datastore.name}/${b.ns}/${b.type}/${b.id}/${b.time}`;
         if (!seen.has(key)) {
           seen.add(key);
@@ -264,6 +265,46 @@ export class Lab {
       }
     }
     return found.sort((a, b) => b.time - a.time);
+  }
+
+  /**
+   * Every PBS backup group in the lab and the guests that write to it. Groups are named
+   * only by type and VMID within a datastore namespace, so two servers' VM 101 in one
+   * namespace share a group. Keyed by server (pinned fingerprint, else address), datastore,
+   * namespace and group.
+   */
+  backupGroups(): Map<string, Array<{ conn: ConnectionSnapshot; guest: GuestSnapshot; storage: string; owner: string | null }>> {
+    if (this.#groups) return this.#groups;
+    const groups = new Map<string, Array<{ conn: ConnectionSnapshot; guest: GuestSnapshot; storage: string; owner: string | null }>>();
+    for (const conn of this.connections) {
+      for (const guest of this.guests(conn)) {
+        for (const storage of this.pbsStoragesUsedBy(conn, guest)) {
+          const cfg = this.storageConfig(conn, storage)!;
+          const key = [pbsServerKey(cfg), cfg.datastore, cfg.namespace ?? "", guest.type === "qemu" ? "vm" : "ct", guest.vmid].join("/");
+          const writers = groups.get(key) ?? [];
+          if (!writers.some((w) => w.conn.id === conn.id && w.guest.vmid === guest.vmid)) {
+            writers.push({ conn, guest, storage, owner: typeof cfg.username === "string" ? cfg.username : null });
+          }
+          groups.set(key, writers);
+        }
+      }
+    }
+    this.#groups = groups;
+    return groups;
+  }
+
+  /** Guests elsewhere that write into one of this guest's backup groups. */
+  groupSharers(conn: ConnectionSnapshot, guest: GuestSnapshot): Array<{ conn: ConnectionSnapshot; guest: GuestSnapshot }> {
+    const mine = (w: { conn: ConnectionSnapshot; guest: GuestSnapshot }) => w.conn.id === conn.id && w.guest.vmid === guest.vmid;
+    return [...this.backupGroups().values()].filter((writers) => writers.some(mine)).flatMap((writers) => writers.filter((w) => !mine(w)));
+  }
+
+  /** pbs storages a guest backs up to: from enabled jobs that cover it, and from its backup history. */
+  pbsStoragesUsedBy(conn: ConnectionSnapshot, guest: GuestSnapshot): string[] {
+    const isPbs = (id: unknown): id is string => typeof id === "string" && this.storageConfig(conn, id)?.type === "pbs";
+    const fromJobs = this.jobsCovering(conn, guest).enabled.map((j) => j.storage).filter(isPbs);
+    const fromHistory = this.backupsFor(conn, guest).map((b) => b.storage).filter(isPbs);
+    return [...new Set([...fromJobs, ...fromHistory])];
   }
 
   /** Whether this storage is a Proxmox Backup Server running as this guest. */
@@ -310,6 +351,18 @@ function toPbsBackup(server: BackupServerSnapshot, datastore: DatastoreSnapshot,
 export function pbsUpidStart(upid: string): number | null {
   const hex = upid.split(":")[5];
   return hex && /^[0-9A-Fa-f]+$/.test(hex) ? parseInt(hex, 16) : null;
+}
+
+/** One backup server, however each Proxmox VE server names it: by pinned fingerprint, else address. */
+function pbsServerKey(cfg: Raw): string {
+  const fingerprint = normalizeFingerprint(cfg.fingerprint);
+  return fingerprint || `${String(cfg.server).toLowerCase()}:${cfg.port ?? 8007}`;
+}
+
+/** A backup note names this guest: as a whole word, so guest "db" doesn't claim notes saying "db2". */
+function noteNames(comment: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^A-Za-z0-9.-])${escaped}($|[^A-Za-z0-9.-])`, "i").test(comment);
 }
 
 /** PBS lets a token add to a group owned by the token itself or by its user. */

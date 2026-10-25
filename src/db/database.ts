@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -100,10 +100,14 @@ export function dataDir(cwd = process.cwd()): string {
 
 export function openDatabase(path: string): Database {
   const onDisk = path !== ":memory:";
-  if (onDisk) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  if (onDisk) {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    // Scans hold VM notes and lab layout: owner-only from the moment the file exists, not
+    // after SQLite has created it with the umask. Its -wal and -shm files copy this mode.
+    closeSync(openSync(path, "a", 0o600));
+    chmodSync(path, 0o600);
+  }
   const db = new DatabaseSync(path);
-  // Scans hold VM notes and lab layout: owner-only. SQLite's -wal and -shm files copy this mode.
-  if (onDisk) chmodSync(path, 0o600);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   migrate(db);
   return db;

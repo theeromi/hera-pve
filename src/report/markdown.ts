@@ -1,4 +1,5 @@
 import type { ChangeSet } from "../changes/diff.ts";
+import { codeSpan, fence, mdSafe, mdText } from "./md.ts";
 import { formatChangesMarkdown } from "../changes/format.ts";
 import { ACCESS_GROUPS, ACCESS_LABELS } from "../collect/access.ts";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../product.ts";
@@ -23,7 +24,7 @@ export function renderMarkdown(snapshot: Snapshot, findings: Finding[], options:
 
   out.push(`# ${PRODUCT_NAME} report`, "");
   out.push(
-    `Scanned ${formatTimestamp(snapshot.scannedAt)} · ${snapshot.connections.length} server${plural(snapshot.connections.length)} · ${guestCount} guests · backup history: last ${lab.historyDays} days${options.redacted ? " · **redacted**: IPs, MACs, domains and notes are replaced" : ""}`,
+    `Scanned ${formatTimestamp(snapshot.scannedAt)} · ${snapshot.connections.length} server${plural(snapshot.connections.length)} · ${guestCount} guests · backup history: last ${lab.historyDays} days${options.redacted ? " · **redacted**: IP and MAC addresses, domain names, user names, e-mail addresses and notes are replaced; server and guest names are kept. Read it before sharing" : ""}`,
     "",
   );
   out.push(
@@ -36,7 +37,7 @@ export function renderMarkdown(snapshot: Snapshot, findings: Finding[], options:
   out.push(...serversTable(lab, findings));
   if (options.changes) out.push(...formatChangesMarkdown(options.changes));
   for (const failed of snapshot.connections.filter((c) => c.status === "failed")) {
-    out.push(`> **${failed.name} (${failed.host}) wasn't scanned:** ${(failed.failure ?? "").split("\n")[0]}`, "");
+    out.push(`> **${mdText(failed.name)} (${mdText(failed.host)}) wasn't scanned:** ${mdSafe((failed.failure ?? "").split("\n")[0]!)}`, "");
   }
 
   for (const severity of SEVERITIES) {
@@ -63,7 +64,7 @@ function serversTable(lab: Lab, findings: Finding[]): string[] {
     }).length;
     const mine = countBySeverity(findings.filter((f) => f.target.connectionId === conn.id));
     const vms = guests.filter((g) => g.type === "qemu").length;
-    return `| ${conn.name} | ${conn.host} | ${conn.pveVersion} | ${guests.length} (${vms} VMs, ${guests.length - vms} CTs) | ${fresh} of ${guests.length} | ${SEVERITIES.map((s) => mine[s] || "–").join(" | ")} |`;
+    return `| ${mdText(conn.name)} | ${cell(conn.host)} | ${cell(String(conn.pveVersion))} | ${guests.length} (${vms} VMs, ${guests.length - vms} CTs) | ${fresh} of ${guests.length} | ${SEVERITIES.map((s) => mine[s] || "–").join(" | ")} |`;
   });
   return [
     "| Server | Address | Proxmox | Guests | Backed up in last 7 days | Critical | High | Medium | Low |",
@@ -79,17 +80,17 @@ function detailedRule(findings: Finding[]): string[] {
   // Details every finding in the group repeats (like a caveat) are said once, up top.
   const shared = findings.length > 1 ? first.details.filter((d) => findings.every((f) => f.details.includes(d))) : [];
   const out = [`### ${first.ruleTitle}${findings.length > 1 ? ` · ${findings.length}` : ""}`, ""];
-  if (sharedWhy) out.push(`*Why it matters:* ${first.why}`, "");
-  if (shared.length) out.push(...shared.map((d) => `> ${d}`), "");
+  if (sharedWhy) out.push(`*Why it matters:* ${mdSafe(first.why)}`, "");
+  if (shared.length) out.push(...shared.map((d) => `> ${mdSafe(d)}`), "");
   for (const f of findings) {
-    out.push(`#### ${f.target.connectionName} · ${f.target.label}`, "", f.summary, "");
-    if (!sharedWhy) out.push(`*Why it matters:* ${f.why}`, "");
+    out.push(`#### ${mdText(f.target.connectionName)} · ${mdText(f.target.label)}`, "", mdSafe(f.summary), "");
+    if (!sharedWhy) out.push(`*Why it matters:* ${mdSafe(f.why)}`, "");
     const own = f.details.filter((d) => !shared.includes(d));
-    if (own.length) out.push(...own.map((d) => `- ${d}`), "");
+    if (own.length) out.push(...own.map((d) => `- ${mdSafe(d)}`), "");
     if (f.fix.steps.length || f.fix.commands.length) {
       out.push("**Fix**", "");
-      if (f.fix.steps.length) out.push(...f.fix.steps.map((s, i) => `${i + 1}. ${s}`), "");
-      for (const block of f.fix.commands) out.push(`${block.where}:`, "", "```bash", ...block.lines, "```", "");
+      if (f.fix.steps.length) out.push(...f.fix.steps.map((s, i) => `${i + 1}. ${mdSafe(s)}`), "");
+      for (const block of f.fix.commands) out.push(`${mdSafe(block.where)}:`, "", ...fence("bash", block.lines), "");
     }
   }
   return out;
@@ -101,13 +102,14 @@ function compactRule(findings: Finding[]): string[] {
   return [
     `### ${first.ruleTitle} · ${findings.length}`,
     "",
-    `*Why it matters:* ${first.why}`,
+    `*Why it matters:* ${mdSafe(first.why)}`,
     "",
     "| Server | Target | Finding | Fix |",
     "|---|---|---|---|",
     ...findings.map((f) => {
-      const fix = f.fix.commands.flatMap((c) => c.lines).map((l) => `\`${cell(l)}\``).join("<br>") || cell(f.fix.steps.join(" "));
-      return `| ${cell(f.target.connectionName)} | ${cell(f.target.label)} | ${cell(f.summary)} | ${fix} |`;
+      // Inside a code span only "|" needs escaping in a table; anything else would show its backslash.
+      const fix = f.fix.commands.flatMap((c) => c.lines).map((l) => codeSpan(l.replaceAll("|", "\\|"))).join("<br>") || cell(f.fix.steps.join(" "));
+      return `| ${mdText(f.target.connectionName)} | ${mdText(f.target.label)} | ${cell(f.summary)} | ${fix} |`;
     }),
     "",
   ];
@@ -117,7 +119,7 @@ function inventory(lab: Lab, findings: Finding[]): string[] {
   const out = ["## Inventory", ""];
   for (const conn of lab.connections) {
     const nodes = conn.nodes.map((n) => n.name).join(", ");
-    out.push(`### ${conn.name} · ${conn.host} · ${conn.clusterName ? `cluster ${conn.clusterName} (${nodes})` : `standalone node ${nodes}`} · Proxmox ${conn.pveVersion}`, "");
+    out.push(`### ${mdText(conn.name)} · ${mdText(conn.host)} · ${mdText(conn.clusterName ? `cluster ${conn.clusterName} (${nodes})` : `standalone node ${nodes}`)} · Proxmox ${mdText(String(conn.pveVersion))}`, "");
     out.push(
       "| ID | Name | Type | Status | IP | OS | vCPU | RAM | Disk | Last backup | Findings |",
       "|---|---|---|---|---|---|---|---|---|---|---|",
@@ -135,7 +137,7 @@ function guestRow(lab: Lab, conn: ConnectionSnapshot, g: GuestSnapshot, findings
   const last = lab.newestOk(conn, g);
   const mine = findings.filter((f) => f.target.kind === "guest" && f.target.connectionId === conn.id && f.target.id === String(g.vmid));
   const worst = SEVERITIES.find((s) => mine.some((f) => f.severity === s));
-  return `| ${g.vmid} | ${cell(g.name)} | ${g.type === "qemu" ? "VM" : "CT"}${g.template ? " template" : ""} | ${g.status} | ${ips} | ${cell(guestOs(g))} | ${g.resource.maxcpu ?? "?"} | ${formatBytes(Number(g.resource.maxmem ?? 0))} | ${formatBytes(disk)} | ${last ? `${formatDate(last.taskStart)} → ${last.storage ?? "dumpdir"}` : "none found"} | ${mine.length ? `${mine.length} (worst: ${worst})` : "–"} |`;
+  return `| ${g.vmid} | ${mdText(g.name)} | ${g.type === "qemu" ? "VM" : "CT"}${g.template ? " template" : ""} | ${g.status} | ${ips} | ${mdText(guestOs(g))} | ${g.resource.maxcpu ?? "?"} | ${formatBytes(Number(g.resource.maxmem ?? 0))} | ${formatBytes(disk)} | ${last ? `${formatDate(last.taskStart)} → ${last.storage ?? "dumpdir"}` : "none found"} | ${mine.length ? `${mine.length} (worst: ${worst})` : "–"} |`;
 }
 
 function storageTable(lab: Lab, conn: ConnectionSnapshot): string[] {
@@ -163,12 +165,12 @@ function coverage(snapshot: Snapshot): string[] {
   ];
   for (const c of snapshot.connections) {
     if (c.status === "failed") {
-      out.push(`| ${c.name} | ${ACCESS_GROUPS.map(() => "not scanned").join(" | ")} | – | – |`);
+      out.push(`| ${mdText(c.name)} | ${ACCESS_GROUPS.map(() => "not scanned").join(" | ")} | – | – |`);
       continue;
     }
-    out.push(`| ${c.name} | ${ACCESS_GROUPS.map((g) => c.access?.[g]?.status ?? "–").join(" | ")} | ${c.warnings.length} | ${c.errors.length} |`);
+    out.push(`| ${mdText(c.name)} | ${ACCESS_GROUPS.map((g) => c.access?.[g]?.status ?? "–").join(" | ")} | ${c.warnings.length} | ${c.errors.length} |`);
   }
-  const warnings = snapshot.connections.flatMap((c) => c.warnings.map((w) => `- ${c.name}: ${w}`));
+  const warnings = snapshot.connections.flatMap((c) => c.warnings.map((w) => `- ${mdText(c.name)}: ${mdSafe(w)}`));
   return [...out, "", ...(warnings.length ? ["**Warnings**", "", ...warnings, ""] : [])];
 }
 
@@ -182,8 +184,9 @@ function groupBy<T>(items: T[], key: (item: T) => string): T[][] {
   return [...groups.values()];
 }
 
+/** Table-cell text: inert Markdown (see md.ts), and "|" can't start a new column. */
 function cell(text: string): string {
-  return text.replaceAll("|", "\\|").replaceAll("\n", " ");
+  return mdSafe(text);
 }
 
 function plural(n: number): string {

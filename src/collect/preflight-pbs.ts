@@ -1,3 +1,5 @@
+import { shellArg } from "../rules/shell.ts";
+
 // Is a Proxmox Backup Server token read-only? Same rule as for Proxmox VE: the
 // union of everything it holds, on any path, must be audit privileges only.
 
@@ -48,7 +50,7 @@ export function pbsTokenWarnings(tokenId: string, privileges: string[]): string[
   }
   if (privileges.includes("Sys.Audit")) {
     warnings.push(
-      `This token holds Sys.Audit (the Audit role). On a Proxmox Backup Server that's enough to read the system report, which includes the stored passwords of any remotes this server syncs with. HERA-PVE never reads it and doesn't need Sys.Audit. Switch to DatastoreAudit:\n  proxmox-backup-manager acl update / DatastoreAudit --auth-id '${tokenId}'\n  proxmox-backup-manager acl update / Audit --auth-id '${tokenId}' --delete${user === "root@pam" ? "" : `\n  (and the same two lines for ${user})`}`,
+      `This token holds Sys.Audit (the Audit role). On a Proxmox Backup Server that's enough to read the system report, which includes the stored passwords of any remotes this server syncs with. HERA-PVE never reads it and doesn't need Sys.Audit. Switch to DatastoreAudit:\n  proxmox-backup-manager acl update / DatastoreAudit --auth-id ${shellArg(tokenId)}\n  proxmox-backup-manager acl update / Audit --auth-id ${shellArg(tokenId)} --delete${user === "root@pam" ? "" : `\n  (and the same two lines for ${user})`}`,
     );
   }
   return warnings;
@@ -65,8 +67,8 @@ export function pbsTokenHelp(tokenId: string): string {
   }
   return [
     "Give the user and the token only the DatastoreAudit role. On the Proxmox Backup Server, as root:",
-    `  proxmox-backup-manager acl update / DatastoreAudit --auth-id ${user}`,
-    `  proxmox-backup-manager acl update / DatastoreAudit --auth-id '${tokenId}'`,
+    `  proxmox-backup-manager acl update / DatastoreAudit --auth-id ${shellArg(user!)}`,
+    `  proxmox-backup-manager acl update / DatastoreAudit --auth-id ${shellArg(tokenId)}`,
     "Then remove any other roles granted to the user or the token (Configuration → Access Control → Permissions in the web UI).",
   ].join("\n");
 }

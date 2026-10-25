@@ -2,6 +2,7 @@ import { agentEnabled } from "../collect/scan-connection.ts";
 import type { Raw } from "../snapshot.ts";
 import { cliFor, formatBytes, formatDate, guestDisks, guestTarget, onHost } from "./lab.ts";
 import { makeFinding, type Rule } from "./types.ts";
+import { shellArg } from "./shell.ts";
 
 // Patterns for things that shouldn't live in VM notes. Findings name the
 // pattern and line number, never the matched text.
@@ -94,7 +95,7 @@ export const oldSnapshot: Rule = {
             why: "Snapshots aren't backups: they live on the same disk, keep growing as data changes, and slow the guest down.",
             details: ages,
             steps: ["Delete the ones you no longer need. If you want to keep that state, take a backup instead."],
-            commands: [{ where: onHost(conn, guest.node), lines: old.map((s) => `${cliFor(guest)} delsnapshot ${guest.vmid} ${s.name}`) }],
+            commands: [{ where: onHost(conn, guest.node), lines: old.map((s) => `${cliFor(guest)} delsnapshot ${guest.vmid} ${shellArg(String(s.name))}`) }],
           }),
         ];
       }),
@@ -149,7 +150,7 @@ export const stoppedGuestUsingDisk: Rule = {
               commands: [
                 {
                   where: onHost(conn, guest.node),
-                  lines: [`vzdump ${guest.vmid} --storage ${lab.backupStorageHint(conn, guest)}`, `${cliFor(guest)} destroy ${guest.vmid} --purge`],
+                  lines: [`vzdump ${guest.vmid} --storage ${shellArg(lab.backupStorageHint(conn, guest))}`, `${cliFor(guest)} destroy ${guest.vmid} --purge`],
                 },
               ],
             }),
@@ -174,7 +175,7 @@ export const undocumentedGuest: Rule = {
             summary: "Has no notes saying what it's for.",
             why: "When it breaks at 2 a.m., or someone else has to restore it, nobody knows what it does or who depends on it.",
             steps: ["Add a one-line purpose: select the guest → Summary → Notes → Edit."],
-            commands: [{ where: onHost(conn, guest.node), lines: [`${cliFor(guest)} set ${guest.vmid} --description "What it runs, who uses it"`] }],
+            commands: [{ where: onHost(conn, guest.node), lines: [`${cliFor(guest)} set ${guest.vmid} --description 'What it runs, who uses it'`] }],
           }),
         ];
       }),

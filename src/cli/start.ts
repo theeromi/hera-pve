@@ -10,6 +10,7 @@ import { SEVERITIES } from "../rules/types.ts";
 import { Scheduler } from "../scheduler.ts";
 import { buildApp } from "../server/app.ts";
 import { newSetupCode, userCount } from "../server/auth.ts";
+import { hostnamesSetting, trustProxySetting } from "../server/network.ts";
 import { scanAndStore } from "../service.ts";
 import { scannable } from "../connections.ts";
 import { cwd, openDb, printEnvProblems, registry } from "./common.ts";
@@ -60,7 +61,8 @@ const app = buildApp({
   setupCode,
   dataDir: dataDir(cwd),
   staticDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
-  trustProxy: process.env.HERA_TRUST_PROXY === "1",
+  trustProxy: trustProxySetting(process.env.HERA_TRUST_PROXY),
+  allowedHosts: hostnamesSetting(process.env.HERA_HOSTNAMES),
 });
 
 try {

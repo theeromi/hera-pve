@@ -7,6 +7,9 @@ coverage/
 .env
 .env.*
 *.pem
+# Private keys never belong in the repo; the TLS tests' own key is the one exception.
+*.key
+!test/fixtures/tls/server.key
 !.env.example
 
 # Scan output and app data contain real lab details (IPs, MACs, names, VM notes)

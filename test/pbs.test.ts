@@ -184,6 +184,27 @@ describe("backups that collide in one backup group", () => {
   test("separate namespaces don't collide", () => {
     expect(byRule(runRules(FIXTURE), "pbs-backups-collide")).toEqual([]);
   });
+
+  test("recovery sheets stop trusting the server's listing, which mixes both guests' backups", () => {
+    const s = colliding();
+    s.backupServers = [backupServer()];
+    const lab = new Lab(s);
+    const a = lab.connections.find((c) => c.id === "pve1")!;
+    const sheet = buildRecoverySheet(lab, a, a.guests.find((g) => g.vmid === 101)!);
+    expect(sheet.warnings[0]).toMatch(/^VM 101 "guest-08" on server-b backs up into the same backup group, so this sheet only uses backups server-a's own task log names/);
+    expect(sheet.backup?.verifiedFallback).toBeUndefined();
+    // The backup it does restore is the one server-a's own log names.
+    expect(sheet.backup?.archive).toBe(a.backups.filter((b) => b.vmid === 101 && b.status === "ok").sort((x, y) => y.taskStart - x.taskStart)[0]!.archive);
+  });
+
+  test("a backup note must name the guest as a whole word", () => {
+    const s = withPbs((pbs) => {
+      for (const snap of pbs.datastores[0]!.snapshots!) if (snap["backup-id"] === "101" && snap.ns === "") snap.comment = "guest-022";
+    });
+    const lab = new Lab(s);
+    const a = lab.connections.find((c) => c.id === "pve1")!;
+    expect(lab.pbsBackupsFor(a, a.guests.find((g) => g.vmid === 101)!)).toEqual([]); // "guest-022" isn't "guest-02"
+  });
 });
 
 describe("the backup server's read-only check", () => {

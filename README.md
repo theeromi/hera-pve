@@ -83,6 +83,10 @@ It prints your username and a new temporary password, and logs out every session
 
 Back up the `hera-data` volume. It holds the database (scan history, notes, settings) and `secret.key`, which decrypts the stored tokens. To keep that key out of the volume, set `HERA_SECRET_KEY` instead; generate one with `openssl rand -hex 32`.
 
+Treat copies of the volume as private:
+- The scan history keeps each scan's full inventory, **including VM notes**, for as long as Settings keeps scans. Any password written in a note is in there too, which is what the "Possible secret in notes" finding warns about.
+- Tokens are encrypted, but `secret.key` sits right next to them, so a copy of the whole volume can decrypt them. A copy of just the database can't.
+
 ## Read-only by design
 
 - **Read-only tokens only.** The token gets Proxmox's built-in `PVEAuditor` role. At every scan, HERA-PVE reads the token's own permissions and refuses to continue if it holds anything beyond `*.Audit`.
@@ -100,7 +104,15 @@ Back up the `hera-data` volume. It holds the database (scan history, notes, sett
 - **It phones nobody.** It makes no outbound connections except to your Proxmox servers, and has no telemetry.
 - **Shareable reports.** Settings → Export has a redacted report with IPs, MACs, domains and notes replaced.
 
-HERA-PVE is meant for your LAN. For remote access, use Tailscale or a VPN. If you put it behind Cloudflare Tunnel or another reverse proxy, put an access gate (such as Cloudflare Access) in front and set `HERA_TRUST_PROXY=1`.
+HERA-PVE is meant for your LAN. For remote access, use Tailscale or a VPN.
+
+**Behind a reverse proxy** (Caddy, Cloudflare Tunnel):
+- Put an access gate such as Cloudflare Access in front.
+- Set `HERA_TRUST_PROXY=1`, so login limits count each visitor rather than the proxy. Without it, ten bad guesses from anyone lock everyone out for 15 minutes.
+- Add the proxy's name to `HERA_HOSTNAMES`, for example `hera.example.com`.
+- Publish the port to the proxy only: `127.0.0.1:8080:8080` in `docker-compose.yml`. Anyone who can reach port 8080 directly can claim any address in `X-Forwarded-For`, unless `HERA_TRUST_PROXY` names the proxy's own IP.
+
+**It only answers to names a public website can't take over:** IP addresses, `localhost`, one-word names like `hera`, LAN names ending in `.local`, `.lan`, `.home.arpa` or `.internal`, and anything in `HERA_HOSTNAMES`. That stops a malicious page you visit from reaching it through DNS rebinding.
 
 ### What a read-only token can and can't see
 
@@ -116,8 +128,9 @@ HERA-PVE is meant for your LAN. For remote access, use Tailscale or a VPN. If yo
 | `HERA_PORT` | `8080` | Port for the web UI |
 | `HERA_HOST` | `0.0.0.0` | Address to listen on |
 | `HERA_DATA_DIR` | `/data` in Docker, `./data` otherwise | Database, key file |
-| `HERA_SECRET_KEY` | (key file in the data folder) | Encrypts stored tokens; at least 32 characters |
-| `HERA_TRUST_PROXY` | off | Set to `1` behind a reverse proxy |
+| `HERA_SECRET_KEY` | (key file in the data folder) | Encrypts stored tokens. Use a random value (`openssl rand -hex 32`), not a passphrase |
+| `HERA_TRUST_PROXY` | off | `1` for one reverse proxy in front, or the proxy's IP or CIDR (comma-separated) to trust only it |
+| `HERA_HOSTNAMES` | (none) | Extra names it answers to, comma-separated; `*.example.com` covers subdomains |
 
 The scan interval, history length and finding thresholds are set in the UI under Settings.
 

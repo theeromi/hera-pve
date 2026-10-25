@@ -37,18 +37,46 @@ export interface TaskContext {
   endtime: number | null;
 }
 
-const JOB_STORAGE = /starting new backup job: vzdump .*?--storage[ =]'?([^\s']+)/;
-const START = /Starting Backup of VM (\d+) \((qemu|lxc)\)/;
-const STARTED_AT = /Backup started at (.+?)\s*$/;
-const GUEST_NAME = /(?:VM|CT) Name: (.+?)\s*$/;
-const ARCHIVE_SIZE = /archive file size: (\S+)/;
-const FILE_ARCHIVE = /creating vzdump archive '([^']+)'/;
-const PBS_ARCHIVE = /creating Proxmox Backup Server archive '([^']+)'/;
-const FINISHED = /Finished Backup of VM (\d+) \(([^)]+)\)/;
-const FAILED = /Backup of VM (\d+) failed - (.*?)\s*$/;
+// Every pattern matches a whole line, exactly as vzdump writes it. The log also carries
+// output from inside the guest (tar warnings name the guest's own files), so a pattern
+// that matched anywhere in a line would let a guest plant its own "archive" name, which
+// ends up in a restore command someone pastes as root.
+const JOB_STORAGE = /^INFO: starting new backup job: vzdump .*?--storage[ =]'?([a-z][a-z0-9_.-]*)'?(?:\s|$)/i;
+const JOB_GUESTS = /^INFO: starting new backup job: vzdump ((?:\d+ )*\d+)(?: |$)/;
+const START = /^INFO: Starting Backup of VM (\d+) \((qemu|lxc)\)$/;
+const STARTED_AT = /^INFO: Backup started at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$/;
+const GUEST_NAME = /^INFO: (?:VM|CT) Name: (\S{1,255})$/;
+const ARCHIVE_SIZE = /^INFO: archive file size: (\d+(?:\.\d+)?[KMGTP]?i?B)$/;
+const FILE_ARCHIVE = /^INFO: creating vzdump archive '([^']+)'$/;
+const PBS_ARCHIVE = /^INFO: creating Proxmox Backup Server archive '([^']+)'$/;
+const FINISHED = /^INFO: Finished Backup of VM (\d+) \((\d+:\d\d:\d\d)\)$/;
+const FAILED = /^ERROR: Backup of VM (\d+) failed - (.*)$/;
 
-export function parseVzdumpLog(lines: string[], task: TaskContext): ParsedBackup[] {
+/** Longer lines are cut before matching; vzdump's own lines are short. */
+const MAX_LINE = 4096;
+const MAX_ERROR = 500;
+/** vzdump's own file names: vzdump-qemu-101-2026_10_10-02_30_24.vma.zst */
+const FILE_NAME = /^vzdump-(qemu|lxc)-(\d+)-\d{4}_\d\d_\d\d-\d\d_\d\d_\d\d\.(?:vma|tar)(?:\.(?:zst|gz|lzo))?$/;
+const FILE_PATH = /^\/[A-Za-z0-9_.+/-]+$/;
+/** PBS snapshot names: vm/101/2026-10-10T02:30:24Z */
+const PBS_NAME = /^(vm|ct)\/(\d+)\/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+
+/** Whether an archive name is vzdump's own, for this guest. */
+export function validArchive(archive: string, target: "file" | "pbs", vmid: number, guestType: "qemu" | "lxc"): boolean {
+  if (target === "pbs") {
+    const m = PBS_NAME.exec(archive);
+    return m !== null && m[1] === (guestType === "qemu" ? "vm" : "ct") && Number(m[2]) === vmid;
+  }
+  const m = FILE_PATH.test(archive) && !archive.split("/").includes("..") ? FILE_NAME.exec(archive.slice(archive.lastIndexOf("/") + 1)) : null;
+  return m !== null && m[1] === guestType && Number(m[2]) === vmid;
+}
+
+export function parseVzdumpLog(rawLines: string[], task: TaskContext): ParsedBackup[] {
+  const lines = rawLines.map((line) => line.slice(0, MAX_LINE).trimEnd());
   const storage = lines.map((line) => JOB_STORAGE.exec(line)?.[1]).find((s) => s !== undefined) ?? null;
+  // A job naming its guests ("vzdump 100 101 --storage x") backs up only those.
+  const listed = lines.map((line) => JOB_GUESTS.exec(line)?.[1]).find((s) => s !== undefined);
+  const allowed = listed ? new Set(listed.split(" ").map(Number)) : undefined;
   const backups: ParsedBackup[] = [];
   let current: ParsedBackup | undefined;
 
@@ -72,13 +100,19 @@ export function parseVzdumpLog(lines: string[], task: TaskContext): ParsedBackup
   for (const line of lines) {
     let m: RegExpExecArray | null;
     if ((m = START.exec(line))) {
-      open(Number(m[1]), m[2] as "qemu" | "lxc");
+      const vmid = Number(m[1]);
+      // vzdump backs up one guest at a time: a "Starting" line while the current guest
+      // hasn't finished came from that guest's own output, as did a guest the job didn't list.
+      if ((current && current.status === "unknown") || (allowed && !allowed.has(vmid))) continue;
+      open(vmid, m[2] as "qemu" | "lxc");
     } else if ((m = FAILED.exec(line))) {
       const vmid = Number(m[1]);
+      if (allowed && !allowed.has(vmid)) continue;
       const entry = byVmid(vmid);
+      const error = m[2]!.slice(0, MAX_ERROR);
       if (entry) {
         entry.status = "failed";
-        entry.error = m[2];
+        entry.error = error;
       } else {
         // A guest can fail before its "Starting Backup" line (e.g. it no longer exists).
         backups.push({
@@ -89,7 +123,7 @@ export function parseVzdumpLog(lines: string[], task: TaskContext): ParsedBackup
           archive: null,
           target: null,
           status: "failed",
-          error: m[2],
+          error,
           taskUpid: task.upid,
           taskStart: task.starttime,
           taskEnd: task.endtime,
@@ -97,18 +131,22 @@ export function parseVzdumpLog(lines: string[], task: TaskContext): ParsedBackup
       }
     } else if (!current) {
       continue;
+    } else if (current.status !== "unknown") {
+      // Between guests: nothing here describes a backup.
+      continue;
     } else if ((m = STARTED_AT.exec(line))) {
-      current.startedAtLocal = m[1];
+      current.startedAtLocal ??= m[1];
     } else if ((m = GUEST_NAME.exec(line))) {
-      current.guestName = m[1];
+      current.guestName ??= m[1];
     } else if ((m = ARCHIVE_SIZE.exec(line))) {
-      current.archiveSize = m[1];
-    } else if ((m = FILE_ARCHIVE.exec(line))) {
-      current.archive = m[1] ?? null;
-      current.target = "file";
-    } else if ((m = PBS_ARCHIVE.exec(line))) {
-      current.archive = m[1] ?? null;
-      current.target = "pbs";
+      current.archiveSize ??= m[1];
+    } else if ((m = FILE_ARCHIVE.exec(line) ?? PBS_ARCHIVE.exec(line))) {
+      // The first archive line is vzdump's; anything that isn't its own name for this guest is dropped.
+      const target = FILE_ARCHIVE.test(line) ? "file" : "pbs";
+      if (current.archive === null && validArchive(m[1]!, target, current.vmid, current.guestType)) {
+        current.archive = m[1]!;
+        current.target = target;
+      }
     } else if ((m = FINISHED.exec(line))) {
       const entry = byVmid(Number(m[1]));
       if (entry && entry.status !== "failed") {

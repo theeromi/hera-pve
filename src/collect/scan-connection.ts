@@ -18,15 +18,50 @@ export interface ScanOptions {
   /** How far back to read vzdump task history. */
   taskDays: number;
   now: Date;
+  /** Longest one server's scan may take before it's stopped and marked failed. */
+  deadlineMs?: number;
+}
+
+const SCAN_DEADLINE_MS = 10 * 60_000;
+
+/** Rejects once `ms` pass; the caller closes the client, which ends any requests still open. */
+export function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the scan took longer than ${Math.round(ms / 60_000)} minutes, so it was stopped`)), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * One server's results must be saveable on their own: data nested too deep to serialise
+ * would otherwise fail the save of every server's scan, not just this one.
+ */
+export function storable<T extends { status: string; failure?: string }>(snapshot: T, empty: () => T): T {
+  try {
+    JSON.stringify(snapshot);
+    return snapshot;
+  } catch (err) {
+    return { ...empty(), status: "failed", failure: `The server's responses couldn't be stored (${messageOf(err)}).` };
+  }
 }
 
 const TASK_PAGE = 500;
 const LOG_PAGE = 1000;
+// Limits a hostile or broken server can't push past: a server that always returns full
+// pages would otherwise be read forever. The dev lab reads 1 task page and 1 log page each.
+const MAX_TASK_PAGES = 20;
+const MAX_LOG_PAGES = 20;
 
 export async function scanConnection(conn: ConnectionConfig, options: ScanOptions): Promise<ConnectionSnapshot> {
-  const client = createClient(conn);
+  let client: ProxmoxClient;
   try {
-    return await new ConnectionScan(conn, client, options).run();
+    client = createClient(conn);
+  } catch (err) {
+    return { ...emptySnapshot(conn), status: "failed", failure: messageOf(err) };
+  }
+  try {
+    return storable(await withDeadline(new ConnectionScan(conn, client, options).run(), options.deadlineMs ?? SCAN_DEADLINE_MS), () => emptySnapshot(conn));
   } catch (err) {
     // A bug in one connection's scan must not lose the others.
     return {
@@ -275,7 +310,7 @@ class ConnectionScan {
     const since = Math.floor(this.#options.now.getTime() / 1000) - this.#options.taskDays * 86_400;
     const base = `/nodes/${encodeURIComponent(node)}/tasks`;
     const listed: Raw[] = [];
-    for (let start = 0; ; start += TASK_PAGE) {
+    for (let start = 0; start < MAX_TASK_PAGES * TASK_PAGE; start += TASK_PAGE) {
       const page = await this.#attempt<Raw[]>(
         `${base}?typefilter=vzdump&source=archive&since=${since}&start=${start}&limit=${TASK_PAGE}`,
         "vzdumpTasks",
@@ -305,13 +340,14 @@ class ConnectionScan {
 
   async #readTaskLog(path: string): Promise<string[] | null> {
     const lines: string[] = [];
-    for (let start = 0; ; start += LOG_PAGE) {
+    for (let start = 0; start < MAX_LOG_PAGES * LOG_PAGE; start += LOG_PAGE) {
       const page = await this.#attempt<Array<{ n: number; t: string }>>(`${path}?start=${start}&limit=${LOG_PAGE}`, "vzdumpTasks");
       if (!page) return lines.length > 0 ? lines : null;
       if (start > 0 && page.length === 1 && page[0]?.t === "no content") return lines;
       lines.push(...page.map((entry) => entry.t));
       if (page.length < LOG_PAGE) return lines;
     }
+    return lines;
   }
 
   #describeVersionFailure(err: unknown): string {

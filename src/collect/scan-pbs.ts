@@ -2,6 +2,7 @@ import type { ConnectionConfig } from "../config.ts";
 import { createClient, ProxmoxError, type ProxmoxClient } from "../proxmox/client.ts";
 import type { BackupServerSnapshot, DatastoreSnapshot, Raw, ScanError } from "../snapshot.ts";
 import { checkPbsPrivileges, pbsTokenProblem, pbsTokenWarnings } from "./preflight-pbs.ts";
+import { storable, withDeadline } from "./scan-connection.ts";
 
 // One Proxmox Backup Server: its datastores, every backup in them with its
 // verification state, garbage collection, and the verify, prune and sync jobs.
@@ -12,17 +13,28 @@ import { checkPbsPrivileges, pbsTokenProblem, pbsTokenWarnings } from "./preflig
 
 export interface PbsScanOptions {
   now: Date;
+  /** Longest the scan may take before it's stopped and marked failed. */
+  deadlineMs?: number;
 }
 
 /** PBS accepts "localhost" for its own node in API paths. */
 const NODE = "localhost";
 /** Namespaces nest at most 7 deep. */
 const MAX_NS_DEPTH = 7;
+/** More namespaces than any lab has; a hostile server could list millions. */
+const MAX_NAMESPACES = 200;
+const SCAN_DEADLINE_MS = 10 * 60_000;
 
 export async function scanBackupServer(conn: ConnectionConfig, options: PbsScanOptions): Promise<BackupServerSnapshot> {
-  const client = createClient(conn);
+  let client: ProxmoxClient;
   try {
-    return await new BackupServerScan(conn, client, options).run();
+    client = createClient(conn);
+  } catch (err) {
+    return { ...emptyPbsSnapshot(conn), status: "failed", failure: messageOf(err) };
+  }
+  try {
+    const run = withDeadline(new BackupServerScan(conn, client, options).run(), options.deadlineMs ?? SCAN_DEADLINE_MS);
+    return storable(await run, () => emptyPbsSnapshot(conn));
   } catch (err) {
     // A bug in one server's scan must not lose the others.
     return { ...emptyPbsSnapshot(conn), status: "failed", failure: `Internal error while scanning: ${messageOf(err)}` };
@@ -104,7 +116,7 @@ class BackupServerScan {
       this.#attempt<Raw>(`${store}/gc`),
       this.#attempt<Raw[]>(`${store}/namespace?max-depth=${MAX_NS_DEPTH}`),
     ]);
-    const namespaces = nsList ? [...new Set(["", ...nsList.map((n) => String(n.ns ?? ""))])].sort() : null;
+    const namespaces = nsList ? [...new Set(["", ...nsList.map((n) => String(n.ns ?? ""))])].sort().slice(0, MAX_NAMESPACES) : null;
     let snapshots: DatastoreSnapshot["snapshots"] = null;
     for (const ns of namespaces ?? [""]) {
       const list = await this.#attempt<Raw[]>(`${store}/snapshots${ns ? `?ns=${encodeURIComponent(ns)}` : ""}`);

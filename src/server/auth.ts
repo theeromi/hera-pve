@@ -1,10 +1,15 @@
 import { argon2, createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import type { Database } from "../db/database.ts";
+import { createLimiter } from "../proxmox/limit.ts";
 
 // One admin account, Argon2id password hashes, opaque session tokens.
 
-const argon2Async = promisify(argon2);
+const argon2Promise = promisify(argon2);
+// At most two hashes at once: each takes about 19 MiB and a CPU core, and a flood of
+// login attempts mustn't starve scans (which share libuv's small thread pool).
+const hashing = createLimiter(2);
+const argon2Async = (...args: Parameters<typeof argon2Promise>) => hashing(() => argon2Promise(...args));
 // OWASP's recommended Argon2id settings: 19 MiB, 2 passes, 1 lane.
 const PARAMS = { memory: 19_456, passes: 2, parallelism: 1, tagLength: 32 };
 export const SESSION_DAYS = 7;
@@ -44,12 +49,14 @@ export function userCount(db: Database): number {
   return (db.prepare("SELECT count(*) AS n FROM users").get() as { n: number }).n;
 }
 
-export async function createUser(db: Database, username: string, password: string): Promise<User> {
+/** Creates the one admin account; undefined if an account already exists. */
+export async function createUser(db: Database, username: string, password: string): Promise<User | undefined> {
   const hash = await hashPassword(password);
-  const { lastInsertRowid } = db
-    .prepare("INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)")
+  // Checked again in the same statement: two setups racing can't both create an account.
+  const { changes, lastInsertRowid } = db
+    .prepare("INSERT INTO users (username, password_hash, created_at) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)")
     .run(username, hash, new Date().toISOString());
-  return { id: Number(lastInsertRowid), username };
+  return Number(changes) === 1 ? { id: Number(lastInsertRowid), username } : undefined;
 }
 
 export async function checkLogin(db: Database, username: string, password: string): Promise<User | undefined> {
@@ -131,30 +138,46 @@ export function sameCode(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-/** Failed logins per client address: `max` in `windowMs`, then locked out until the oldest expires. */
+/**
+ * Login and setup attempts per client address: `max` in `windowMs`, then locked out
+ * until the oldest expires. An attempt counts before its password is checked, so a
+ * burst of parallel guesses can't all get in while the first hash is still running.
+ */
 export class LoginLimiter {
-  readonly #failures = new Map<string, number[]>();
+  readonly #attempts = new Map<string, number[]>();
   readonly #max: number;
   readonly #windowMs: number;
+  /** Addresses remembered at most; the oldest are dropped first. */
+  static readonly MAX_KEYS = 10_000;
 
   constructor(max = 10, windowMs = 15 * 60_000) {
     this.#max = max;
     this.#windowMs = windowMs;
   }
 
-  /** Seconds until another attempt is allowed, or 0. */
-  retryAfter(key: string, now = Date.now()): number {
-    const recent = (this.#failures.get(key) ?? []).filter((t) => now - t < this.#windowMs);
-    this.#failures.set(key, recent);
-    return recent.length >= this.#max ? Math.ceil((recent[0]! + this.#windowMs - now) / 1000) : 0;
+  /** Records an attempt and returns 0, or, when the limit is reached, the seconds to wait. */
+  attempt(key: string, now = Date.now()): number {
+    const recent = this.#recent(key, now);
+    if (recent.length >= this.#max) return Math.ceil((recent[0]! + this.#windowMs - now) / 1000);
+    this.#attempts.delete(key); // re-inserted last, so the Map stays in last-seen order
+    this.#attempts.set(key, [...recent, now]);
+    while (this.#attempts.size > LoginLimiter.MAX_KEYS) this.#attempts.delete(this.#attempts.keys().next().value!);
+    return 0;
   }
 
-  fail(key: string, now = Date.now()): void {
-    this.#failures.set(key, [...(this.#failures.get(key) ?? []), now]);
-  }
-
+  /** After a successful login, the address starts afresh. */
   reset(key: string): void {
-    this.#failures.delete(key);
+    this.#attempts.delete(key);
+  }
+
+  get size(): number {
+    return this.#attempts.size;
+  }
+
+  #recent(key: string, now: number): number[] {
+    const recent = (this.#attempts.get(key) ?? []).filter((t) => now - t < this.#windowMs);
+    if (recent.length === 0) this.#attempts.delete(key);
+    return recent;
   }
 }
 

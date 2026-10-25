@@ -60,7 +60,10 @@ export function loadConnections(env: Record<string, string | undefined>, baseDir
 
       const tokenId = value(`${block}_TOKEN_ID`);
       if (!TOKEN_ID.test(tokenId)) {
-        blockProblems.push(`${block}_TOKEN_ID must look like user@realm!tokenname, got "${tokenId}"`);
+        // Never echoed: a common slip is pasting "id=secret" here, which would print the secret.
+        blockProblems.push(
+          `${block}_TOKEN_ID must look like user@realm!tokenname${tokenId.includes("=") ? `; it contains "=", so put only the part before it here, and the secret in ${block}_TOKEN_SECRET` : ""}.`,
+        );
       }
 
       const tokenSecret = value(`${block}_TOKEN_SECRET`);

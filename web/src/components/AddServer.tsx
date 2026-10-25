@@ -194,7 +194,8 @@ export function AddServer({ onSaved, first }: { onSaved: (name: string, scanning
               </p>
               <div className="fingerprint mono">{probe.certificate.fingerprint256}</div>
               <p className="muted small">
-                Issued to {probe.certificate.subject || "?"} by {probe.certificate.issuer}, valid until {new Date(probe.certificate.validTo).toLocaleDateString()}.
+                Issued to {probe.certificate.subject || "?"} by {probe.certificate.issuer}
+                {probe.certificate.validTo ? `, valid until ${new Date(probe.certificate.validTo).toLocaleDateString()}` : ""}.
                 {probe.proxmoxDefault ? " This is Proxmox's own certificate, as on a fresh install." : ""}
               </p>
               <label className="check">

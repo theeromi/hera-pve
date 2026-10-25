@@ -55,22 +55,29 @@ export async function probeCertificate(host: string, port: number, timeoutMs = 8
     socket.setTimeout(timeoutMs, () => fail(new Error(`no answer after ${timeoutMs / 1000}s`)));
     socket.once("error", fail);
     socket.once("secureConnect", () => {
-      const cert = socket.getPeerCertificate();
-      const trustedBySystem = socket.authorized;
-      // Nothing was written: the connection only ever read the certificate.
-      socket.destroy();
-      resolve({
-        kind: serverKind(String(cert.subject?.O ?? ""), String(cert.issuer?.O ?? "")),
-        trustedBySystem,
-        proxmoxDefault: /PVE Cluster Manager CA/.test(String(cert.issuer?.O ?? "")),
-        certificate: {
-          subject: String(cert.subject?.CN ?? ""),
-          issuer: [cert.issuer?.CN, cert.issuer?.O].filter(Boolean).join(", "),
-          fingerprint256: cert.fingerprint256 ?? "",
-          validTo: new Date(cert.valid_to).toISOString(),
-          san: (cert.subjectaltname ?? "").split(",").map((s) => s.trim()).filter(Boolean),
-        },
-      });
+      // Everything here reads a certificate the server chose, so a malformed one must
+      // reject the probe, not throw inside the event handler and take the process down.
+      try {
+        const cert = socket.getPeerCertificate();
+        const trustedBySystem = socket.authorized;
+        // Nothing was written: the connection only ever read the certificate.
+        socket.destroy();
+        const validTo = Date.parse(cert.valid_to);
+        resolve({
+          kind: serverKind(String(cert.subject?.O ?? ""), String(cert.issuer?.O ?? "")),
+          trustedBySystem,
+          proxmoxDefault: /PVE Cluster Manager CA/.test(String(cert.issuer?.O ?? "")),
+          certificate: {
+            subject: String(cert.subject?.CN ?? ""),
+            issuer: [cert.issuer?.CN, cert.issuer?.O].filter(Boolean).join(", "),
+            fingerprint256: cert.fingerprint256 ?? "",
+            validTo: Number.isNaN(validTo) ? "" : new Date(validTo).toISOString(),
+            san: (cert.subjectaltname ?? "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 50),
+          },
+        });
+      } catch (err) {
+        fail(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   });
 }
@@ -116,7 +123,7 @@ export async function testConnection(input: TestInput): Promise<TestResult> {
     trust = { mode: "system" };
   } else {
     if (!input.fingerprint) return { ok: false, error: "Confirm the certificate fingerprint first." };
-    if (normalize(input.fingerprint) !== normalize(probe.certificate.fingerprint256)) {
+    if (!/^[0-9a-f]{64}$/.test(normalize(input.fingerprint)) || normalize(input.fingerprint) !== normalize(probe.certificate.fingerprint256)) {
       return { ok: false, error: "The server's certificate changed since you confirmed it. Check the fingerprint again." };
     }
     trust = { mode: "fingerprint", fingerprint: normalize(input.fingerprint) };
@@ -250,7 +257,8 @@ async function trustClusterCa(
   if (typeof ca !== "string") return undefined;
 
   // Connecting by an address the certificate doesn't list needs a name it does list.
-  const names = probe.certificate.san.filter((s) => s.startsWith("DNS:")).map((s) => s.slice(4)).filter((n) => n !== "localhost");
+  // At most 5: each is a 10 s attempt, and a crafted certificate could list hundreds.
+  const names = probe.certificate.san.filter((s) => s.startsWith("DNS:")).map((s) => s.slice(4)).filter((n) => n !== "localhost").slice(0, 5);
   for (const servername of [undefined, ...names]) {
     const candidate: TlsTrust = { mode: "ca", ca, servername };
     const client = createClient(config(candidate), { timeoutMs: 10_000 });

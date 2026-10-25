@@ -1,6 +1,7 @@
 import type { BackupServerSnapshot, ConnectionSnapshot, DatastoreSnapshot, GuestSnapshot, Raw } from "../snapshot.ts";
 import { formatAge, formatDate, guestLabel, guestTarget, onHost, pbsBackupName, pbsUpidStart, type PbsBackup } from "./lab.ts";
 import { makeFinding, type FindingTarget, type Rule } from "./types.ts";
+import { namespaceFor, shellArg } from "./shell.ts";
 
 // Rules that need a Proxmox Backup Server's own view: whether a backup still
 // exists and passed verification, and whether the datastore is maintained.
@@ -34,7 +35,7 @@ export const backupVerifyFailed: Rule = {
               `Then verify it: in the Proxmox Backup Server web UI, open Datastore → ${latest.datastore.name} → Content, select the new backup and click Verify.`,
               "Check the datastore's disks (SMART, and the filesystem's own scrub) if more than one backup failed.",
             ],
-            commands: [{ where: onHost(conn, guest.node), lines: [`vzdump ${guest.vmid} --storage ${pbsStorageFor(lab, conn, latest)} --mode snapshot`] }],
+            commands: [{ where: onHost(conn, guest.node), lines: [`vzdump ${guest.vmid} --storage ${shellArg(pbsStorageFor(lab, conn, latest))} --mode snapshot`] }],
           }),
         ];
       }),
@@ -67,7 +68,7 @@ export const newestBackupMissing: Rule = {
               "Pruning never removes a group's newest backup, so this one was deleted by hand, by a retention setting that counts several guests together (see \"Backups collide\"), or the datastore was replaced.",
             ],
             steps: ["Run a new backup now, then find out what removed the old one: the Proxmox Backup Server task log shows deletions and prune runs."],
-            commands: [{ where: onHost(conn, guest.node), lines: [`vzdump ${guest.vmid} --storage ${last.storage ?? "<pbs-storage>"} --mode snapshot`] }],
+            commands: [{ where: onHost(conn, guest.node), lines: [`vzdump ${guest.vmid} --storage ${shellArg(last.storage ?? "<pbs-storage>")} --mode snapshot`] }],
           }),
         ];
       }),
@@ -81,20 +82,7 @@ export const backupsCollide: Rule = {
   run({ lab }) {
     // Backup groups are named by type and VMID only (vm/101), within a datastore namespace.
     // Several Proxmox VE servers writing to one namespace each get their own VM 101 into one group.
-    const groups = new Map<string, Array<{ conn: ConnectionSnapshot; guest: GuestSnapshot; storage: string; owner: string | null }>>();
-    for (const conn of lab.connections) {
-      for (const guest of lab.guests(conn)) {
-        for (const storage of pbsStoragesUsedBy(lab, conn, guest)) {
-          const cfg = lab.storageConfig(conn, storage)!;
-          const key = [serverKey(cfg), cfg.datastore, cfg.namespace ?? "", guest.type === "qemu" ? "vm" : "ct", guest.vmid].join("/");
-          const writers = groups.get(key) ?? [];
-          if (!writers.some((w) => w.conn.id === conn.id && w.guest.vmid === guest.vmid)) {
-            writers.push({ conn, guest, storage, owner: typeof cfg.username === "string" ? cfg.username : null });
-          }
-          groups.set(key, writers);
-        }
-      }
-    }
+    const groups = lab.backupGroups();
     return [...groups.values()]
       .filter((writers) => writers.length > 1)
       .flatMap((writers) => {
@@ -115,11 +103,11 @@ export const backupsCollide: Rule = {
               "Backup groups are named only by type and ID, so two servers with the same VMID share a group unless each uses its own namespace.",
             ],
             steps: [
-              `Give each Proxmox VE server its own namespace: in the Proxmox Backup Server web UI, open Datastore → ${cfg.datastore} → Content → Add Namespace, and create one per server (e.g. ${writers.map((w) => w.conn.name).join(", ")}).`,
+              `Give each Proxmox VE server its own namespace: in the Proxmox Backup Server web UI, open Datastore → ${cfg.datastore} → Content → Add Namespace, and create one per server (e.g. ${writers.map((w) => namespaceFor(w.conn.name, w.conn.id)).join(", ")}).`,
               `Then point each server's storage at its namespace (Datacenter → Storage → ${storage} → Namespace), or run the command below on ${conn.name}.`,
               "New backups go to the namespace. The old shared group stays where it is until it's pruned; check which guest each of its backups belongs to before restoring from it.",
             ],
-            commands: [{ where: `On ${conn.name}, as root`, lines: [`pvesm set ${storage} --namespace ${conn.name}`] }],
+            commands: [{ where: `On ${conn.name}, as root`, lines: [`pvesm set ${shellArg(storage)} --namespace ${shellArg(namespaceFor(conn.name, conn.id))}`] }],
           });
         });
       });
@@ -181,7 +169,7 @@ export const gcNotRunning: Rule = {
               ...(last ? [`Last run: ${formatDate(last.time)}${last.status === "OK" ? "" : `, ${last.status}`}.`] : ["No garbage collection run was found."]),
             ],
             steps: ["Set a daily schedule, at a time when backups aren't running.", ...(failed ? ["Read the failed run's task log on the backup server: it usually names a missing chunk or a full disk."] : [])],
-            commands: [{ where: `On ${server.name}, as root`, lines: [`proxmox-backup-manager datastore update ${datastore.name} --gc-schedule daily`] }],
+            commands: [{ where: `On ${server.name}, as root`, lines: [`proxmox-backup-manager datastore update ${shellArg(datastore.name)} --gc-schedule daily`] }],
           }),
         ];
       }),
@@ -201,20 +189,6 @@ function lastGc(datastore: DatastoreSnapshot): { time: number; status: string } 
   const started = typeof gc.upid === "string" ? pbsUpidStart(gc.upid) : null;
   const time = end > 0 ? end : started;
   return time ? { time, status: typeof gc["last-run-state"] === "string" ? gc["last-run-state"] : "OK" } : undefined;
-}
-
-/** pbs storages a guest backs up to: from enabled jobs that cover it, and from its backup history. */
-function pbsStoragesUsedBy(lab: RuleLab, conn: ConnectionSnapshot, guest: GuestSnapshot): string[] {
-  const isPbs = (id: unknown): id is string => typeof id === "string" && lab.storageConfig(conn, id)?.type === "pbs";
-  const fromJobs = lab.jobsCovering(conn, guest).enabled.map((j) => j.storage).filter(isPbs);
-  const fromHistory = lab.backupsFor(conn, guest).map((b) => b.storage).filter(isPbs);
-  return [...new Set([...fromJobs, ...fromHistory])];
-}
-
-/** One backup server, however each Proxmox VE server names it: by pinned fingerprint, else address. */
-function serverKey(cfg: Raw): string {
-  const fingerprint = typeof cfg.fingerprint === "string" ? cfg.fingerprint.replace(/[:\s]/g, "").toLowerCase() : "";
-  return fingerprint || `${String(cfg.server).toLowerCase()}:${cfg.port ?? 8007}`;
 }
 
 /** The pbs storage on this connection that holds a backup, for a re-run command. */

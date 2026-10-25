@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { hostAllowed, type trustProxySetting } from "./network.ts";
 import { DEFAULT_PORTS, parseHost, tokenProblems, type ServerKind } from "../config.ts";
 import type { KnownConnection } from "../connections.ts";
 import { deleteConnection, renameConnection, saveConnection } from "../db/connections.ts";
@@ -45,11 +46,22 @@ export interface AppOptions {
   setupCode?: string;
   dataDir: string;
   /** Trust X-Forwarded-* from a reverse proxy (Caddy, Cloudflare Tunnel). */
-  trustProxy?: boolean;
+  /** From HERA_TRUST_PROXY: false, a hop count, or the proxy's addresses (see network.ts). */
+  trustProxy?: ReturnType<typeof trustProxySetting>;
+  /** Extra names the server answers to (HERA_HOSTNAMES), beyond IPs and LAN-only names. */
+  allowedHosts?: string[];
 }
 
 const COOKIE = "hera_session";
 const PUBLIC_API = new Set(["/api/session", "/api/setup", "/api/login"]);
+
+/**
+ * Every registered route is an API route and needs a session (unless public) and,
+ * for changes, X-Hera. Only unmatched requests (the web UI's files) skip that.
+ */
+function isApiRoute(request: FastifyRequest): boolean {
+  return request.routeOptions.url !== undefined;
+}
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -81,21 +93,32 @@ export function buildApp(options: AppOptions): FastifyInstance {
     reply.header("X-Frame-Options", "DENY");
     reply.header(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
-    if (request.url.startsWith("/api/")) reply.header("Cache-Control", "no-store");
+    if (isApiRoute(request)) reply.header("Cache-Control", "no-store");
     return payload;
   });
 
+  // DNS rebinding: a page that points its own name at this server is refused before anything else.
   app.addHook("onRequest", async (request, reply) => {
-    if (!request.url.startsWith("/api/")) return;
+    if (hostAllowed(request.headers.host, options.allowedHosts)) return;
+    return reply
+      .code(421)
+      .type("text/plain; charset=utf-8")
+      .send(`HERA-PVE doesn't answer to the name "${String(request.headers.host).slice(0, 100)}". If that's how you reach it (through a reverse proxy, say), add it to HERA_HOSTNAMES.`);
+  });
+
+  // Decided by the route that matched, never by how the URL is spelled: the router
+  // decodes "/%61pi/overview" to /api/overview, and a check on request.url would miss it.
+  app.addHook("onRequest", async (request, reply) => {
+    if (!isApiRoute(request)) return;
     // Cross-site requests can't add custom headers without a CORS preflight, which
     // this server never allows. Together with SameSite=Strict, that blocks CSRF.
     if (request.method !== "GET" && request.method !== "HEAD" && request.headers["x-hera"] !== "1") {
       return reply.code(403).send({ error: "Missing X-Hera header." });
     }
     request.user = sessionUser(db, readCookie(request, COOKIE));
-    if (!request.user && !PUBLIC_API.has(request.url.split("?")[0]!)) return reply.code(401).send({ error: "Log in first." });
+    if (!request.user && !PUBLIC_API.has(request.routeOptions.url!)) return reply.code(401).send({ error: "Log in first." });
   });
 
   app.setErrorHandler((err: Error & { statusCode?: number; validation?: unknown }, _request, reply) => {
@@ -116,16 +139,18 @@ export function buildApp(options: AppOptions): FastifyInstance {
     { schema: { body: credentialsSchema({ code: { type: "string", maxLength: 64 } }, ["code"]) } },
     async (request, reply) => {
       if (userCount(db) > 0 || !setupCode) return reply.code(409).send({ error: "HERA-PVE is already set up. Log in instead." });
-      const wait = limiter.retryAfter(request.ip);
-      if (wait) return tooMany(reply, wait);
-      if (!sameCode(request.body.code, setupCode)) {
-        limiter.fail(request.ip);
-        return reply.code(403).send({ error: "That setup code doesn't match the one shown where HERA-PVE is running." });
-      }
       const problem = passwordProblem(request.body.password);
       if (problem) return reply.code(400).send({ error: problem });
-      const user = await createUser(db, request.body.username.trim(), request.body.password);
+      const wait = limiter.attempt(request.ip);
+      if (wait) return tooMany(reply, wait);
+      if (!sameCode(request.body.code, setupCode)) {
+        return reply.code(403).send({ error: "That setup code doesn't match the one shown where HERA-PVE is running." });
+      }
+      // Used up before anything is awaited, so a second request can't use it too.
       setupCode = undefined;
+      const user = await createUser(db, request.body.username.trim(), request.body.password);
+      if (!user) return reply.code(409).send({ error: "HERA-PVE is already set up. Log in instead." });
+      limiter.reset(request.ip);
       startSession(reply, request, user);
       return { user: { username: user.username }, needsSetup: false } satisfies SessionDto;
     },
@@ -135,13 +160,10 @@ export function buildApp(options: AppOptions): FastifyInstance {
     "/api/login",
     { schema: { body: credentialsSchema() } },
     async (request, reply) => {
-      const wait = limiter.retryAfter(request.ip);
+      const wait = limiter.attempt(request.ip);
       if (wait) return tooMany(reply, wait);
       const user = await checkLogin(db, request.body.username.trim(), request.body.password);
-      if (!user) {
-        limiter.fail(request.ip);
-        return reply.code(401).send({ error: "Wrong username or password." });
-      }
+      if (!user) return reply.code(401).send({ error: "Wrong username or password." });
       limiter.reset(request.ip);
       startSession(reply, request, user);
       return { user: { username: user.username }, needsSetup: false } satisfies SessionDto;
@@ -168,7 +190,10 @@ export function buildApp(options: AppOptions): FastifyInstance {
     },
     async (request, reply) => {
       const user = request.user!;
+      const wait = limiter.attempt(request.ip);
+      if (wait) return tooMany(reply, wait);
       if (!(await checkLogin(db, user.username, request.body.current))) return reply.code(403).send({ error: "Your current password is wrong." });
+      limiter.reset(request.ip);
       const problem = passwordProblem(request.body.next);
       if (problem) return reply.code(400).send({ error: problem });
       await changePassword(db, user.id, request.body.next);

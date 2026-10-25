@@ -11,6 +11,7 @@ import {
   onHost,
 } from "./lab.ts";
 import { makeFinding, type Finding, type Rule, type RuleContext } from "./types.ts";
+import { shellArg } from "./shell.ts";
 
 export const noRecentBackup: Rule = {
   id: "no-recent-backup",
@@ -42,7 +43,7 @@ export const noRecentBackup: Rule = {
               ...(covered ? [] : ["Add it to a scheduled backup job (see the \"Not in any backup job\" finding)."]),
               "Run one backup now and check that it finishes without errors.",
             ],
-            commands: [{ where: onHost(conn, guest.node), lines: [`vzdump ${guest.vmid} --storage ${storage} --mode snapshot`] }],
+            commands: [{ where: onHost(conn, guest.node), lines: [`vzdump ${guest.vmid} --storage ${shellArg(storage)} --mode snapshot`] }],
           }),
         ];
       }),
@@ -65,11 +66,11 @@ export const notInBackupJob: Rule = {
         const disabledJob = disabled[0];
 
         const commands = disabledJob
-          ? [`pvesh set /cluster/backup/${disabledJob.id} --enabled 1`]
+          ? [`pvesh set ${shellArg(`/cluster/backup/${disabledJob.id}`)} --enabled 1`]
           : listJob
-            ? [`pvesh set /cluster/backup/${listJob.id} --vmid ${listJob.vmid},${guest.vmid}`]
+            ? [`pvesh set ${shellArg(`/cluster/backup/${listJob.id}`)} --vmid ${shellArg(`${listJob.vmid},${guest.vmid}`)}`]
             : [
-                `pvesh create /cluster/backup --schedule "02:00" --storage ${lab.backupStorageHint(conn, guest)} --vmid ${guest.vmid} --mode snapshot --enabled 1`,
+                `pvesh create /cluster/backup --schedule 02:00 --storage ${shellArg(lab.backupStorageHint(conn, guest))} --vmid ${guest.vmid} --mode snapshot --enabled 1`,
               ];
         return [
           makeFinding(this, "high", guestTarget(conn, guest), {
@@ -120,7 +121,7 @@ export const backupsOnlyLocal: Rule = {
               ...(network === "<backup-storage>" ? ["Add one first in Datacenter → Storage → Add (NFS, SMB/CIFS or Proxmox Backup Server)."] : []),
             ],
             commands: job
-              ? [{ where: onHost(conn, guest.node), lines: [`pvesh set /cluster/backup/${job.id} --storage ${network}`] }]
+              ? [{ where: onHost(conn, guest.node), lines: [`pvesh set ${shellArg(`/cluster/backup/${job.id}`)} --storage ${shellArg(network)}`] }]
               : [],
           }),
         ];
@@ -145,7 +146,7 @@ export const lastBackupFailed: Rule = {
             why: "A failing backup gives no warning until you need to restore.",
             details: [lastOk ? `Last successful backup: ${formatDate(lastOk.taskStart)} on ${lastOk.storage ?? "a dump directory"}.` : "No successful backup in the scanned history."],
             steps: ["Read the full task log (Node → Task History), fix the cause, then run the backup again."],
-            commands: [{ where: onHost(conn, last.node), lines: [`pvenode task log '${last.taskUpid}'`] }],
+            commands: [{ where: onHost(conn, last.node), lines: [`pvenode task log ${shellArg(last.taskUpid)}`] }],
           }),
         ];
       }),
@@ -165,7 +166,7 @@ function runsThatNeverStarted(conn: ConnectionSnapshot): Finding[] {
         summary: `The latest backup run, on ${formatDate(latest.starttime)}, failed before backing up any guest: ${latest.status}.`,
         why: "Every guest in that run was skipped.",
         steps: ["Check that the backup storage is reachable, then run the job again from Datacenter → Backup → Run now."],
-        commands: [{ where: onHost(conn, node), lines: [`pvenode task log '${latest.upid}'`] }],
+        commands: [{ where: onHost(conn, node), lines: [`pvenode task log ${shellArg(String(latest.upid))}`] }],
       }),
     ];
   });
@@ -240,7 +241,7 @@ export const backupServerOnProtectedHost: Rule = {
           commands: [
             {
               where: onHost(host.conn, host.guest.node),
-              lines: [`vzdump ${host.guest.vmid} --storage ${offHost ? offHost.storage : "<off-host-storage>"} --mode snapshot`],
+              lines: [`vzdump ${host.guest.vmid} --storage ${shellArg(offHost ? String(offHost.storage) : "<off-host-storage>")} --mode snapshot`],
             },
           ],
         }),

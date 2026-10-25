@@ -32,9 +32,14 @@ const FINGERPRINT = /(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){15,}(?![
 const MAC = /(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}(?![0-9A-Fa-f:])/g;
 /** Values already in the ranges fakes come from pass through, so scrubbing is idempotent. */
 const ALREADY_FAKE_NAME = /^(server-[a-z]|node-\d+|store-\d+|datastore-\d+|guest-\d+|job-\d+|x\d+|cluster-\S+|example\d+\.internal|pbs-\d+\.example\.internal)$/i;
-const ALREADY_FAKE = /^(02:00:00:00:|aa:aa:aa:aa:|00000000-0000-4000-8000-|10\.77\.|100\.100\.|203\.0\.|fe80::[0-9a-f]{1,4}$|fd00:db8::|2001:db8::)/i;
+const ALREADY_FAKE = /^(02:00:00:00:|aa:aa:aa:aa:|00000000-0000-4000-8000-|10\.77\.|100\.100\.|203\.0\.|fe80::[0-9a-f]{1,4}$|fd00:db8::|2001:db8::|user\d+@example\.invalid$)/i;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-const IPV4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g;
+// A trailing "." (end of a sentence, or reverse DNS) doesn't stop a match; another digit group does.
+const IPV4 = /(?<!\d|\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)/g;
+/** Auth ids (user@realm, user@realm!token) and e-mail addresses. */
+const AT_NAME = /(?<![\w.@%+-])([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+)(?:!([A-Za-z0-9._-]+))?(?![\w@-])/g;
+/** Network interface names that embed a MAC: enxbc2411aabbcc. */
+const MAC_IFACE = /\benx([0-9a-f]{12})\b/gi;
 const IPV6 = /(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Za-z:])/g;
 
 export function scrubSnapshot(input: Snapshot, level: ScrubLevel): ScrubResult {
@@ -46,19 +51,24 @@ export function scrubSnapshot(input: Snapshot, level: ScrubLevel): ScrubResult {
  * Scrubs several snapshots with one shared mapping, so they can still be
  * compared: the same IP or name gets the same fake in every one of them.
  */
-export function scrubSnapshots(inputs: Snapshot[], level: ScrubLevel): { snapshots: Snapshot[]; leaks: string[] } {
+export function scrubSnapshots<A extends unknown[] = []>(
+  inputs: Snapshot[],
+  level: ScrubLevel,
+  /** Anything else made from these snapshots (findings, changes), scrubbed with the same mapping. */
+  also: [...A] = [] as unknown as [...A],
+): { snapshots: Snapshot[]; also: A; leaks: string[] } {
   const scrubber = new Scrubber(level);
   for (const input of inputs) scrubber.learn(input);
   const snapshots = inputs.map((input) => {
     const clone = structuredClone(input);
     scrubber.backupNotes(clone);
-    const snapshot = scrubber.walk(clone) as Snapshot;
-    if (level === "fixture") {
-      for (const conn of snapshot.connections) for (const task of conn.vzdumpTasks) task.log = [];
-    }
-    return snapshot;
+    // Raw task logs are free text from hosts and guests, and nothing downstream reads them.
+    for (const conn of clone.connections) for (const task of conn.vzdumpTasks) task.log = [];
+    return scrubber.walk(clone) as Snapshot;
   });
-  return { snapshots, leaks: [...new Set(snapshots.flatMap((s) => scrubber.findLeaks(JSON.stringify(s))))] };
+  const extras = also.map((value) => scrubber.walk(structuredClone(value))) as A;
+  const serialized = [...snapshots, ...extras].map((value) => JSON.stringify(value) ?? "");
+  return { snapshots, also: extras, leaks: [...new Set(serialized.flatMap((text) => scrubber.findLeaks(text)))] };
 }
 
 class Scrubber {
@@ -103,6 +113,14 @@ class Scrubber {
           }
         }
       }
+    }
+    // Host names in storage and connection settings name machines too (a NAS, the PBS).
+    const hosts = [
+      ...snapshot.connections.flatMap((c) => [c.host, ...(c.storage.config ?? []).map((st) => st.server)]),
+      ...(snapshot.backupServers ?? []).map((b) => b.host),
+    ];
+    for (const host of hosts) {
+      if (typeof host === "string" && host.includes(".") && !isIP(host)) domains.add(host.slice(host.indexOf(".") + 1).toLowerCase());
     }
     [...domains].forEach((d, i) => this.#token(d, `example${i + 1}.internal`));
     for (const domain of domains) for (const word of domain.split(".")) this.#word(word);
@@ -191,10 +209,17 @@ class Scrubber {
     if (fixture && key === "ciuser") return "user";
     if (fixture && key === "tags") return "";
     if (fixture && ["name", "hostname", "guestName", "comment"].includes(key) && this.#names.has(value)) return this.#names.get(value)!;
+    // Comments are free text (backup job comments, PBS notes) unless they're just a guest's name.
+    if (key === "comment" && value.trim() && !this.#guestNames.has(value)) return "[scrubbed notes]";
 
     let out = value.replace(PEM, "[scrubbed certificate]");
     // Proxmox writes the same fingerprint in either case; one fake keeps them matching.
     out = out.replace(FINGERPRINT, (m) => ALREADY_FAKE.test(m) ? m : this.#fake(this.#maps.fp, m.toLowerCase(), (n) => `${"AA:".repeat(30)}${hex2(n >> 8)}:${hex2(n)}`));
+    out = out.replace(MAC_IFACE, (m, hex: string) => {
+      const mac = hex.toLowerCase().match(/../g)!.join(":");
+      return ALREADY_FAKE.test(mac) ? m : `enx${this.#fake(this.#maps.mac, mac, (n) => `02:00:00:00:${hex2(n >> 8)}:${hex2(n)}`).replaceAll(":", "")}`;
+    });
+    out = out.replace(AT_NAME, (m) => this.#atName(m));
     out = out.replace(MAC, (m) => ALREADY_FAKE.test(m) ? m : this.#fake(this.#maps.mac, m.toLowerCase(), (n) => `02:00:00:00:${hex2(n >> 8)}:${hex2(n)}`));
     if (fixture) out = out.replace(UUID, (m) => this.#fake(this.#maps.uuid, m.toLowerCase(), (n) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`));
     out = out.replace(IPV4, (m) => (isIP(m) === 4 ? this.#fake(this.#maps.ip, m, () => fakeV4(m, this.#maps.ip.size + 1)) : m));
@@ -210,10 +235,19 @@ class Scrubber {
    * and any user other than root@pam become fakes; a token keeps its user, because a
    * PBS backup group owned by a user also accepts that user's tokens.
    */
+  /** An auth id keeps its realm and token shape; an e-mail address becomes userN@example.invalid. */
+  #atName(text: string): string {
+    const realm = text.slice(text.indexOf("@") + 1).split("!")[0]!;
+    if (/^(pam|pve|pbs)$/i.test(realm) || !realm.includes(".")) return this.#authId(text);
+    return ALREADY_FAKE.test(text) ? text : this.#fake(this.#maps.auth, text.toLowerCase(), (n) => `user${n}@example.invalid`);
+  }
+
   #authId(value: string): string {
     if (!value || value.startsWith("[scrubbed")) return value;
     const [user = "", token] = value.split("!");
-    const fakeUser = user === "root@pam" || /^user\d+@pve$/.test(user) ? user : this.#fake(this.#maps.auth, user, (n) => `user${n}@pve`);
+    // The realm stays (pam, pve, pbs...): it says which product and login the user belongs to.
+    const realm = user.includes("@") ? user.slice(user.indexOf("@") + 1) : "pve";
+    const fakeUser = user === "root@pam" || /^user\d+@[A-Za-z0-9.-]+$/.test(user) ? user : this.#fake(this.#maps.auth, user, (n) => `user${n}@${realm}`);
     if (token === undefined) return fakeUser;
     const fakeToken = /^token\d+$/.test(token) ? token : this.#fake(this.#maps.auth, value, (n) => `token${n}`);
     return `${fakeUser}!${fakeToken}`;

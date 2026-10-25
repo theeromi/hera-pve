@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // Token secrets entered in the UI are stored encrypted (AES-256-GCM). The key
@@ -28,7 +28,19 @@ export function secretBox(dataDir: string, env: Record<string, string | undefine
     source = "env";
   } else {
     const file = join(dataDir, "secret.key");
-    if (!existsSync(file)) writeFileSync(file, randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" });
+    if (!existsSync(file)) {
+      // Written whole under another name, then renamed: a second process starting at the
+      // same moment never reads a half-written key, and the first write wins.
+      const temp = `${file}.${process.pid}.tmp`;
+      writeFileSync(temp, randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" });
+      try {
+        linkSync(temp, file);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      } finally {
+        unlinkSync(temp);
+      }
+    }
     key = Buffer.from(readFileSync(file, "utf8").trim(), "base64");
     if (key.length !== 32) throw new Error(`${file} doesn't hold a 32-byte key. Delete it only if no servers have been added yet.`);
     source = "file";
@@ -46,7 +58,9 @@ export function secretBox(dataDir: string, env: Record<string, string | undefine
       const [version, data] = sealed.split(":");
       if (version !== VERSION || !data) throw new Error("Unknown secret format.");
       const raw = Buffer.from(data, "base64");
-      const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+      // 12-byte IV, then the full 16-byte tag: a shortened tag would be easier to forge.
+      if (raw.length < 28) throw new Error("Secret is too short.");
+      const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12), { authTagLength: 16 });
       decipher.setAuthTag(raw.subarray(12, 28));
       return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
     },

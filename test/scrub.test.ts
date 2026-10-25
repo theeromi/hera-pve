@@ -68,6 +68,37 @@ describe("scrubSnapshot", () => {
     expect(snapshot.connections[0]!.guests[1]!.name).toBe("nextcloud-smith");
   });
 
+  test("share level also catches what used to slip through", () => {
+    const lab = sampleLab();
+    const c = lab.connections[0]!;
+    const job = c.backupJobs![0]!;
+    job.comment = "Ask Kevin before changing";
+    job.mailto = "kevin.ortiz@smithfamily.com";
+    c.storage.config!.push({ storage: "truenas", type: "nfs", server: "truenas.otherdomain.net", export: "/mnt/tank", path: "/mnt/pve/truenas" });
+    const failed = c.backups.find((b) => b.status === "ok")!;
+    failed.status = "failed";
+    failed.error = "unable to reach 192.168.9.44. Check truenas.otherdomain.net";
+    failed.taskUpid = "UPID:pve:00001:00002:6700AA00:vzdump::kevin.ortiz@pve:";
+    c.guests[1]!.agent = { status: "ok", networkInterfaces: [{ name: "enxbc2411aabbcc", "hardware-address": "bc:24:11:aa:bb:cc", "ip-addresses": [] }] };
+    const { snapshot, leaks } = scrubSnapshot(lab, "share");
+    expect(leaks).toEqual([]);
+    const text = JSON.stringify(snapshot);
+    for (const original of ["192.168.9.44", "otherdomain.net", "kevin.ortiz", "smithfamily.com", "Ask Kevin", "bc2411aabbcc"]) expect(text, original).not.toContain(original);
+    expect(text).toContain("truenas"); // the first label stays readable
+  });
+
+  test("a redacted report keeps findings that need the real data", async () => {
+    const { openDatabase } = await import("../src/db/database.ts");
+    const { buildReport } = await import("../src/report/build.ts");
+    const lab = sampleLab(); // guest 1's notes hold a password
+    const plain = buildReport(openDatabase(":memory:"), lab);
+    const redacted = buildReport(openDatabase(":memory:"), lab, { redact: true });
+    expect(plain.findings.some((f) => f.ruleId === "secret-in-notes")).toBe(true);
+    expect(redacted.findings.map((f) => f.ruleId)).toEqual(plain.findings.map((f) => f.ruleId));
+    expect(redacted.markdown).not.toContain("hunter2");
+    expect(redacted.markdown).not.toContain("192.168.50.10");
+  });
+
   test("scrubbing the committed fixture again changes nothing that matters to the rules", () => {
     const again = scrubSnapshot(FIXTURE, "fixture").snapshot;
     expect(runRules(again).map((f) => [f.ruleId, f.severity, f.target.id])).toEqual(runRules(FIXTURE).map((f) => [f.ruleId, f.severity, f.target.id]));

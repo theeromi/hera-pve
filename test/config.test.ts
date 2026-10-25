@@ -44,6 +44,13 @@ describe("loadConnections", () => {
     ]);
   });
 
+  test("a secret pasted into the token ID is never repeated in the error", () => {
+    const pasted = `hera-audit@pve!scan=${SECRET}`;
+    const problems = problemsOf({ ...block(1, { PVE1_TOKEN_ID: pasted }) });
+    expect(problems.join("\n")).not.toContain(SECRET);
+    expect(problems.join("\n")).toMatch(/put only the part before it here, and the secret in PVE1_TOKEN_SECRET/);
+  });
+
   test("parses host:port and bracketed IPv6", () => {
     const [a] = loadConnections(block(1, { PVE1_HOST: "pve.lan:8443" }), fixtures);
     expect([a?.host, a?.port]).toEqual(["pve.lan", 8443]);

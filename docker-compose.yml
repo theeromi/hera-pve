@@ -17,8 +17,10 @@ services:
       # Optional: keep the key that encrypts Proxmox tokens outside the data volume.
       # Generate one with `openssl rand -hex 32`. Without it, a key file is created in /data.
       # HERA_SECRET_KEY: ""
-      # Set to "1" when a reverse proxy (Caddy, Cloudflare Tunnel) sits in front.
+      # Behind a reverse proxy (Caddy, Cloudflare Tunnel): trust one proxy hop, answer to its
+      # name, and publish the port as "127.0.0.1:8080:8080" so only the proxy can reach it.
       # HERA_TRUST_PROXY: "1"
+      # HERA_HOSTNAMES: "hera.example.com"
     volumes:
       - hera-data:/data
     # Nothing but /data is writable, and the process can't gain privileges.

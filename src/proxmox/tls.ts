@@ -72,6 +72,8 @@ export function createAgent(host: string, trust: TlsTrust, maxSockets: number): 
         maxSockets,
       );
     case "fingerprint":
+      // An empty or malformed pin must never match a server that presents no certificate.
+      if (!/^[0-9a-f]{64}$/.test(trust.fingerprint)) throw new Error("The pinned certificate fingerprint isn't a SHA-256 fingerprint.");
       // The chain is self-signed, so Node's chain check is replaced by the pin below.
       return new VerifiedAgent(
         { rejectUnauthorized: false, servername: sni(host) },

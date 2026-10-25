@@ -16,6 +16,8 @@ import {
   type PbsBackup,
   type StorageLocation,
 } from "../rules/lab.ts";
+import { codeSpan, fence, mdSafe, mdText } from "../report/md.ts";
+import { shellArg } from "../rules/shell.ts";
 import type { CommandBlock } from "../rules/types.ts";
 import type { ConnectionSnapshot, GuestSnapshot, Raw } from "../snapshot.ts";
 
@@ -67,8 +69,17 @@ function restorableBackup(
   guest: GuestSnapshot,
 ): { last: Backup | undefined; verification: "ok" | "none" | undefined; skipped: string[]; fallback?: PbsBackup } {
   const skipped: string[] = [];
+  // Another server's guest with this VMID in the same backup group: the server's listing mixes
+  // both, so only backups this server's own task log names are safe to restore with --force.
+  const sharers = lab.groupSharers(conn, guest);
+  if (sharers.length) {
+    skipped.push(
+      `${sharers.map((w) => `${guestLabel(w.guest)} on ${w.conn.name}`).join(" and ")} backs up into the same backup group, so this sheet only uses backups ${conn.name}'s own task log names. See "Backups collide".`,
+    );
+  }
+  const fromServer = sharers.length ? [] : lab.pbsBackupsFor(conn, guest);
   // The newest verified backup, to fall back on if the newest one won't restore.
-  const fallback = lab.pbsBackupsFor(conn, guest).find((b) => b.verification === "ok");
+  const fallback = fromServer.find((b) => b.verification === "ok");
   const history = lab
     .backupsFor(conn, guest)
     .filter((b) => b.status === "ok")
@@ -86,7 +97,7 @@ function restorableBackup(
     return { last: b, verification: found?.backup ? (found.backup.verification ?? "none") : undefined, skipped, fallback };
   }
   // Nothing usable in the task history: the backup server may still hold older ones.
-  const older = lab.pbsBackupsFor(conn, guest).find((b) => b.verification !== "failed");
+  const older = fromServer.find((b) => b.verification !== "failed");
   if (older) {
     const storage = (conn.storage.config ?? []).find((s) => {
       const t = lab.pbsTarget(conn, String(s.storage));
@@ -174,7 +185,7 @@ export function buildRecoverySheet(lab: Lab, conn: ConnectionSnapshot, guest: Gu
       {
         title: "Restore over the original ID",
         where,
-        lines: [isVm ? `qmrestore ${volid} ${guest.vmid} --storage ${target} --force` : `pct restore ${guest.vmid} ${volid} --storage ${target} --force`],
+        lines: [isVm ? `qmrestore ${shellArg(volid)} ${guest.vmid} --storage ${shellArg(target)} --force` : `pct restore ${guest.vmid} ${shellArg(volid)} --storage ${shellArg(target)} --force`],
         note: `--force replaces the existing ${isVm ? "VM" : "container"} with ID ${guest.vmid}. Keeps its MAC address${network.length > 1 ? "es" : ""}, so DHCP reservations still match.`,
       },
       {
@@ -187,7 +198,7 @@ export function buildRecoverySheet(lab: Lab, conn: ConnectionSnapshot, guest: Gu
         where,
         lines: [
           "NEWID=$(pvesh get /cluster/nextid)",
-          isVm ? `qmrestore ${volid} $NEWID --storage ${target} --unique` : `pct restore $NEWID ${volid} --storage ${target} --unique`,
+          isVm ? `qmrestore ${shellArg(volid)} $NEWID --storage ${shellArg(target)} --unique` : `pct restore $NEWID ${shellArg(volid)} --storage ${shellArg(target)} --unique`,
         ],
         note: "--unique gives the copy new MAC addresses so it doesn't clash with the original. Leave its network unplugged, or change its IP, before starting it.",
       },
@@ -197,8 +208,8 @@ export function buildRecoverySheet(lab: Lab, conn: ConnectionSnapshot, guest: Gu
         title: `If ${conn.name} is gone: restore from any other Proxmox host`,
         where: "On the new host, as root",
         lines: [
-          `pvesm add pbs ${pbs.storage} --server ${pbs.server} --datastore ${pbs.datastore}${pbs.namespace ? ` --namespace ${pbs.namespace}` : ""}${pbs.fingerprint ? ` --fingerprint ${pbs.fingerprint}` : ""} --username <user@pbs> --password '<password>'`,
-          isVm ? `qmrestore ${volid} ${guest.vmid} --storage <local-storage>` : `pct restore ${guest.vmid} ${volid} --storage <local-storage>`,
+          `pvesm add pbs ${shellArg(pbs.storage)} --server ${shellArg(pbs.server)} --datastore ${shellArg(pbs.datastore)}${pbs.namespace ? ` --namespace ${shellArg(pbs.namespace)}` : ""}${pbs.fingerprint ? ` --fingerprint ${shellArg(pbs.fingerprint)}` : ""} --username ${shellArg("<user@pbs>")} --password ${shellArg("<password>")}`,
+          isVm ? `qmrestore ${shellArg(volid)} ${guest.vmid} --storage ${shellArg("<local-storage>")}` : `pct restore ${guest.vmid} ${shellArg(volid)} --storage ${shellArg("<local-storage>")}`,
         ],
         note: "Add the PBS storage first. Datacenter → Storage → Add → Proxmox Backup Server does the same and keeps the password out of your shell history. It needs a PBS user or API token that can read the datastore.",
       });
@@ -207,7 +218,7 @@ export function buildRecoverySheet(lab: Lab, conn: ConnectionSnapshot, guest: Gu
     warnings.push(
       `No successful backup in the last ${lab.historyDays} days, so there is nothing to restore from. Back it up first, then reprint this sheet.`,
     );
-    steps.push({ title: "Take a backup now", where, lines: [`vzdump ${guest.vmid} --storage ${lab.backupStorageHint(conn, guest)} --mode snapshot`] });
+    steps.push({ title: "Take a backup now", where, lines: [`vzdump ${guest.vmid} --storage ${shellArg(lab.backupStorageHint(conn, guest))} --mode snapshot`] });
   }
 
   const ips = network.flatMap((n) => n.ips);
@@ -297,32 +308,33 @@ function isBackupServer(lab: Lab, guest: GuestSnapshot): boolean {
 
 export function recoveryMarkdown(sheet: RecoverySheet): string {
   const out = [
-    `# Recovery sheet: ${sheet.title}`,
+    `# Recovery sheet: ${mdText(sheet.title)}`,
     "",
     `From the scan on ${sheet.scannedAt.slice(0, 16).replace("T", " ")} UTC. Print it, or keep it somewhere that isn't this lab.`,
     "",
     "## What it is",
     "",
-    `- **Purpose:** ${sheet.purpose || "not written down yet"}`,
-    `- **Owner:** ${sheet.owner || "not written down yet"}`,
-    `- **Runs on:** ${sheet.location.connectionName} (${sheet.location.host}), node ${sheet.location.node}${sheet.location.clusterName ? `, cluster ${sheet.location.clusterName}` : ""}`,
-    `- **${sheet.hardware.kind}:** ${sheet.hardware.vcpu} vCPU, ${formatBytes(sheet.hardware.memoryBytes)} RAM, ${sheet.hardware.os}${sheet.hardware.bios ? `, ${sheet.hardware.bios.toUpperCase()}` : ""}${sheet.hardware.machine ? `, ${sheet.hardware.machine}` : ""}`,
-    `- **Disks:** ${sheet.disks.map((d) => `${d.key} ${formatBytes(d.bytes)} on ${d.storage ?? "?"}`).join(", ") || "none"}`,
-    ...sheet.network.map((n) => `- **${n.key}:** ${[n.bridge, n.vlan ? `VLAN ${n.vlan}` : "", n.mac ? `MAC ${n.mac}` : "", n.ips.length ? `IP ${n.ips.join(", ")}` : ""].filter(Boolean).join(", ")}`),
+    `- **Purpose:** ${mdText(sheet.purpose) || "not written down yet"}`,
+    `- **Owner:** ${mdText(sheet.owner) || "not written down yet"}`,
+    `- **Runs on:** ${mdText(sheet.location.connectionName)} (${mdText(sheet.location.host)}), node ${mdText(sheet.location.node)}${sheet.location.clusterName ? `, cluster ${mdText(sheet.location.clusterName)}` : ""}`,
+    // The OS name comes from the guest agent, so from inside the guest.
+    `- **${sheet.hardware.kind}:** ${sheet.hardware.vcpu} vCPU, ${formatBytes(sheet.hardware.memoryBytes)} RAM, ${mdText(sheet.hardware.os)}${sheet.hardware.bios ? `, ${mdText(sheet.hardware.bios.toUpperCase())}` : ""}${sheet.hardware.machine ? `, ${mdText(sheet.hardware.machine)}` : ""}`,
+    `- **Disks:** ${mdText(sheet.disks.map((d) => `${d.key} ${formatBytes(d.bytes)} on ${d.storage ?? "?"}`).join(", ")) || "none"}`,
+    ...sheet.network.map((n) => `- **${mdText(n.key)}:** ${mdText([n.bridge, n.vlan ? `VLAN ${n.vlan}` : "", n.mac ? `MAC ${n.mac}` : "", n.ips.length ? `IP ${n.ips.join(", ")}` : ""].filter(Boolean).join(", "))}`),
     "",
     "## Newest backup",
     "",
     sheet.backup
-      ? `${formatDate(sheet.backup.taskStart)} on **${sheet.backup.storage ?? "a dump directory"}** (${sheet.backup.location.kind}: ${sheet.backup.location.reason})${sheet.backup.size ? `, ${sheet.backup.size}` : ""}${sheet.backup.verification === "ok" ? ", verified by the backup server" : sheet.backup.verification === "none" ? ", not verified yet" : ""}.\n\n\`${sheet.backup.volid}\`${sheet.backup.verifiedFallback ? `\n\nIf it won't restore, use the newest verified backup, from ${formatDate(sheet.backup.verifiedFallback.taskStart)}: \`${sheet.backup.verifiedFallback.volid}\`` : ""}`
+      ? `${formatDate(sheet.backup.taskStart)} on **${mdText(sheet.backup.storage ?? "a dump directory")}** (${sheet.backup.location.kind}: ${mdSafe(sheet.backup.location.reason)})${sheet.backup.size ? `, ${sheet.backup.size}` : ""}${sheet.backup.verification === "ok" ? ", verified by the backup server" : sheet.backup.verification === "none" ? ", not verified yet" : ""}.\n\n${codeSpan(sheet.backup.volid)}${sheet.backup.verifiedFallback ? `\n\nIf it won't restore, use the newest verified backup, from ${formatDate(sheet.backup.verifiedFallback.taskStart)}: ${codeSpan(sheet.backup.verifiedFallback.volid)}` : ""}`
       : "None found.",
     "",
   ];
-  if (sheet.warnings.length) out.push("## Before you start", "", ...sheet.warnings.map((w) => `- ⚠ ${w}`), "");
+  if (sheet.warnings.length) out.push("## Before you start", "", ...sheet.warnings.map((w) => `- ⚠ ${mdSafe(w)}`), "");
   out.push("## Restore", "");
   sheet.steps.forEach((s, i) => {
-    out.push(`### ${i + 1}. ${s.title}`, "", `${s.where}:`, "", "```bash", ...s.lines, "```", "");
-    if (s.note) out.push(s.note, "");
+    out.push(`### ${i + 1}. ${mdSafe(s.title)}`, "", `${mdSafe(s.where)}:`, "", ...fence("bash", s.lines), "");
+    if (s.note) out.push(mdSafe(s.note), "");
   });
-  out.push("## After restoring, check", "", ...sheet.checks.map((c) => `- [ ] ${c}`), "");
+  out.push("## After restoring, check", "", ...sheet.checks.map((c) => `- [ ] ${mdSafe(c)}`), "");
   return out.join("\n");
 }

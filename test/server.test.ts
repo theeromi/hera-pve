@@ -44,6 +44,18 @@ describe("first run and login", () => {
     expect((await app.inject("/api/session")).json()).toEqual({ user: null, needsSetup: true });
   });
 
+  test("the login check can't be skipped by spelling the path differently", async () => {
+    await setup();
+    // The router decodes and normalises these to /api/...; the guard must go by the matched route.
+    for (const url of ["/%61pi/overview", "/%61pi/connections", "/api/%6Fverview", "/%61%70%69/guests"]) {
+      expect((await app.inject(url)).statusCode, url).toBe(401);
+    }
+    const encoded = await app.inject({ method: "PUT", url: "/%61pi/acks", payload: { key: "x", kind: "mute" } });
+    expect(encoded.statusCode).toBe(403); // no X-Hera
+    const absolute = await app.inject({ url: "http://other.example/api/overview", headers: { host: "192.0.2.10:8080" } });
+    expect(absolute.statusCode).toBe(401);
+  });
+
   test("changes need the X-Hera header, which cross-site forms can't send", async () => {
     const res = await app.inject({ method: "POST", url: "/api/login", payload: { username: "admin", password: PASSWORD } });
     expect(res.statusCode).toBe(403);
