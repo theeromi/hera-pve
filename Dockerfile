@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # HERA-PVE: one container, one data folder (/data).
 
-ARG NODE_VERSION=24.21.0
+ARG NODE_VERSION=24.22.2
 
 # Build the web UI.
 FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS build
