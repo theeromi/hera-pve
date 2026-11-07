@@ -13,6 +13,8 @@ export interface SessionDto {
   user: { username: string } | null;
   /** No account yet: the UI shows first-run setup. */
   needsSetup: boolean;
+  /** The running HERA-PVE version, only once signed in. */
+  version: string | null;
 }
 
 export interface ScanInfo {

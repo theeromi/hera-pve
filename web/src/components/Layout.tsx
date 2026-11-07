@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { api } from "../api.ts";
 import { Link, usePath } from "../router.tsx";
+import { Credit } from "./ui.tsx";
 
 const NAV = [
   { to: "/", label: "Overview" },
@@ -12,7 +13,17 @@ const NAV = [
   { to: "/setup", label: "Setup" },
 ];
 
-export function Layout({ username, onLogout, children }: { username: string; onLogout: () => void; children: ReactNode }) {
+export function Layout({
+  username,
+  version,
+  onLogout,
+  children,
+}: {
+  username: string;
+  version: string | null;
+  onLogout: () => void;
+  children: ReactNode;
+}) {
   const path = usePath();
   const [menu, setMenu] = useState(false);
   const active = (to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(`${to}/`));
@@ -48,7 +59,12 @@ export function Layout({ username, onLogout, children }: { username: string; onL
           </button>
         </div>
       </aside>
-      <main className="content">{children}</main>
+      <main className="content">
+        <div className="page">{children}</div>
+        <footer className="app-foot">
+          <Credit version={version} />
+        </footer>
+      </main>
     </div>
   );
 }

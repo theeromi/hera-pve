@@ -29,6 +29,7 @@ import {
   userCount,
   type User,
 } from "./auth.ts";
+import { PRODUCT_VERSION } from "../product.ts";
 import type { SessionDto, SettingsDto } from "./dto.ts";
 import { changesView, currentFindings, guestDetail, guestRows, LatestScan, overview, scansList, setupView, stores } from "./views.ts";
 
@@ -132,6 +133,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
   app.get("/api/session", async (request): Promise<SessionDto> => ({
     user: request.user ? { username: request.user.username } : null,
     needsSetup: userCount(db) === 0,
+    // Only signed-in users see which version runs, so the login page doesn't advertise it.
+    version: request.user ? PRODUCT_VERSION : null,
   }));
 
   app.post<{ Body: { code: string; username: string; password: string } }>(
@@ -152,7 +155,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
       if (!user) return reply.code(409).send({ error: "HERA-PVE is already set up. Log in instead." });
       limiter.reset(request.ip);
       startSession(reply, request, user);
-      return { user: { username: user.username }, needsSetup: false } satisfies SessionDto;
+      return { user: { username: user.username }, needsSetup: false, version: PRODUCT_VERSION } satisfies SessionDto;
     },
   );
 
@@ -166,7 +169,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
       if (!user) return reply.code(401).send({ error: "Wrong username or password." });
       limiter.reset(request.ip);
       startSession(reply, request, user);
-      return { user: { username: user.username }, needsSetup: false } satisfies SessionDto;
+      return { user: { username: user.username }, needsSetup: false, version: PRODUCT_VERSION } satisfies SessionDto;
     },
   );
 

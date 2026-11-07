@@ -42,7 +42,7 @@ export function App() {
   if (path === "/report") return <ReportPrint />;
 
   return (
-    <Layout username={session.user.username} onLogout={() => setSession({ user: null, needsSetup: false })}>
+    <Layout username={session.user.username} version={session.version} onLogout={() => setSession({ user: null, needsSetup: false, version: null })}>
       <Page path={path} />
     </Layout>
   );

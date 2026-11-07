@@ -4,7 +4,8 @@ import type { ConnectionConfig } from "../src/config.ts";
 import { openDatabase, type Database } from "../src/db/database.ts";
 import { buildApp } from "../src/server/app.ts";
 import { MIN_PASSWORD_LENGTH, resetLogin } from "../src/server/auth.ts";
-import type { GuestDetailDto, OverviewDto } from "../src/server/dto.ts";
+import { PRODUCT_VERSION } from "../src/product.ts";
+import type { GuestDetailDto, OverviewDto, SessionDto } from "../src/server/dto.ts";
 import { storeSnapshot } from "../src/service.ts";
 import type { Snapshot } from "../src/snapshot.ts";
 
@@ -41,7 +42,15 @@ async function setup(): Promise<string> {
 describe("first run and login", () => {
   test("everything but the session check needs a login", async () => {
     expect((await app.inject("/api/overview")).statusCode).toBe(401);
-    expect((await app.inject("/api/session")).json()).toEqual({ user: null, needsSetup: true });
+    expect((await app.inject("/api/session")).json()).toEqual({ user: null, needsSetup: true, version: null });
+  });
+
+  test("the version is shown only once signed in", async () => {
+    const cookie = await setup();
+    expect((await app.inject("/api/session")).json<SessionDto>().version).toBeNull();
+    expect((await app.inject({ url: "/api/session", headers: { cookie } })).json<SessionDto>().version).toBe(PRODUCT_VERSION);
+    const login = await post("/api/login", { username: "admin", password: PASSWORD });
+    expect(login.json<SessionDto>().version).toBe(PRODUCT_VERSION);
   });
 
   test("the login check can't be skipped by spelling the path differently", async () => {

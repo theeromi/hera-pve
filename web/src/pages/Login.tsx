@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { SessionDto } from "../../../src/server/dto.ts";
 import { api } from "../api.ts";
-import { CommandBlock, ErrorBox } from "../components/ui.tsx";
+import { CommandBlock, Credit, ErrorBox } from "../components/ui.tsx";
 
 export function Login({ firstRun, onDone }: { firstRun: boolean; onDone: (s: SessionDto) => void }) {
   const [code, setCode] = useState("");
@@ -73,6 +73,7 @@ export function Login({ firstRun, onDone }: { firstRun: boolean; onDone: (s: Ses
           </details>
         )}
       </form>
+      <Credit />
     </div>
   );
 }

@@ -1,5 +1,20 @@
 import { useState, type ReactNode } from "react";
+import { PRODUCT_AUTHOR, PRODUCT_AUTHOR_URL, PRODUCT_NAME } from "../../../src/product.ts";
 import type { Severity } from "../../../src/server/dto.ts";
+
+/** "HERA-PVE 0.4.0 · by @codewithromi". The version is left out when it isn't known (signed out). */
+export function Credit({ version }: { version?: string | null }) {
+  return (
+    <p className="credit no-print">
+      {PRODUCT_NAME}
+      {version ? ` ${version}` : ""} · by{" "}
+      {/* noreferrer: the site never learns the address HERA-PVE runs at. */}
+      <a href={PRODUCT_AUTHOR_URL} target="_blank" rel="noopener noreferrer">
+        {PRODUCT_AUTHOR}
+      </a>
+    </p>
+  );
+}
 
 export function SeverityChip({ severity, count }: { severity: Severity; count?: number }) {
   return (
