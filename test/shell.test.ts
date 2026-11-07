@@ -43,6 +43,34 @@ describe("shellArg", () => {
   });
 });
 
+describe("node update commands from a hostile server", () => {
+  const UPDATES = JSON.parse(readFileSync(new URL("./fixtures/lab-updates.scrubbed.json", import.meta.url), "utf8")) as Snapshot;
+  const EVIL = "x'\"; $(touch /tmp/p) `id` | a&b <c >d";
+
+  test("package names and repository values can't add shell syntax", () => {
+    const s = structuredClone(UPDATES);
+    for (const c of s.connections) {
+      for (const n of c.nodes) {
+        n.packages!.push({ Package: `proxmox-kernel-1.0.0-1-pve${EVIL}`, CurrentState: "Installed" }, { Package: `proxmox-kernel-0.1.0-1-pve-signed`, CurrentState: "Installed" });
+        for (const file of (n.repositories!.files as Array<{ repositories: Array<Record<string, unknown>> }>)) {
+          for (const r of file.repositories) {
+            if ((r.Suites as string[]).some((x) => x.endsWith("-security"))) r.Enabled = 0;
+            r.Components = [...(r.Components as string[]), EVIL];
+            r.Suites = [...(r.Suites as string[]), EVIL];
+            r.Options = [{ Key: "Signed-By", Values: [EVIL] }];
+          }
+        }
+      }
+    }
+    const lines = runRules(s).filter((f) => ["old-kernels-installed", "package-repositories", "node-reboot-pending", "proxmox-updates-pending"].includes(f.ruleId)).flatMap((f) => f.fix.commands.flatMap((c) => c.lines));
+    expect(lines.some((l) => l.startsWith("printf "))).toBe(true);
+    expect(lines.some((l) => l.includes("proxmox-kernel-0.1.0-1-pve-signed"))).toBe(true);
+    // The one redirect is ours.
+    for (const line of lines) expect(unquotedMeta(line.replace(/ > \/etc\/apt\/sources\.list\.d\/debian-security\.sources$/, "")), line).toBe("");
+    expect(lines.join("\n")).not.toContain("touch /tmp/p");
+  });
+});
+
 describe("commands built from hostile names", () => {
   // Values a Proxmox user, a guest or the HERA-PVE admin could set, with shell syntax in them.
   const EVIL = "x'\"; $(touch /tmp/p) `id` | a&b <c >d";

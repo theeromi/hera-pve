@@ -488,7 +488,7 @@ const settingsSchema = {
     backupHistoryDays: int(7, 365),
     thresholds: {
       type: "object",
-      required: ["backupMaxAgeDays", "storageHighPct", "storageCriticalPct", "snapshotMaxAgeDays", "certWarnDays", "caWarnDays"],
+      required: ["backupMaxAgeDays", "storageHighPct", "storageCriticalPct", "snapshotMaxAgeDays", "certWarnDays", "caWarnDays", "kernelKeepCount"],
       additionalProperties: false,
       properties: {
         backupMaxAgeDays: int(1, 365),
@@ -497,6 +497,7 @@ const settingsSchema = {
         snapshotMaxAgeDays: int(1, 3650),
         certWarnDays: int(1, 365),
         caWarnDays: int(1, 3650),
+        kernelKeepCount: int(1, 20),
       },
     },
   },

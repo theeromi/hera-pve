@@ -8,6 +8,7 @@ import { getScan, listScans, loadFindings, loadSnapshot, type ScanRecord } from 
 import { buildRecoverySheet } from "../recovery/sheet.ts";
 import { formatBytes, guestAddresses, guestDisks, guestLabel, guestOs, Lab, pbsBackupName, type PbsBackup } from "../rules/lab.ts";
 import { SEVERITIES, type Finding, type Severity } from "../rules/types.ts";
+import { kernelAfterReboot, pendingUpdates } from "../rules/updates.ts";
 import { changesFor } from "../service.ts";
 import type { BackupServerSnapshot, ConnectionSnapshot, DatastoreSnapshot, GuestSnapshot, Raw, Snapshot } from "../snapshot.ts";
 import type {
@@ -151,6 +152,9 @@ function serverSummary(lab: Lab, c: ConnectionSnapshot, findings: FindingDto[]):
     failure: c.failure,
     clusterName: c.clusterName,
     nodes: c.nodes.map((n) => n.name),
+    updates: c.nodes
+      .filter((n) => n.online && n.packages)
+      .map((n) => ({ node: n.name, pending: pendingUpdates(n).length, rebootFor: kernelAfterReboot(n)?.release ?? null })),
     guests: guests.length,
     backedUpRecently: guests.filter((g) => {
       const last = lab.newestOk(c, g);

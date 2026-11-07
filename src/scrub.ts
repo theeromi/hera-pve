@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import type { Snapshot } from "./snapshot.ts";
+import type { Raw, Snapshot } from "./snapshot.ts";
 
 // Replaces identifying values in a snapshot with consistent fakes, so relations
 // survive (two guests sharing an IP still share the fake one) but the lab doesn't.
@@ -31,7 +31,9 @@ const PEM = /-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g;
 const FINGERPRINT = /(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){15,}(?![0-9A-Fa-f:])/g;
 const MAC = /(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}(?![0-9A-Fa-f:])/g;
 /** Values already in the ranges fakes come from pass through, so scrubbing is idempotent. */
-const ALREADY_FAKE_NAME = /^(server-[a-z]|node-\d+|store-\d+|datastore-\d+|guest-\d+|job-\d+|x\d+|cluster-\S+|example\d+\.internal|pbs-\d+\.example\.internal)$/i;
+const ALREADY_FAKE_NAME = /^(server-[a-z]|node-\d+|store-\d+|datastore-\d+|guest-\d+|job-\d+|x\d+|cluster-\S+|example\d+\.internal|(?:pbs|mirror)-\d+\.example\.internal)$/i;
+/** Names only a local network resolves: a package mirror called this is someone's own machine. */
+const LAN_NAME = /(?:^[^.]+|\.(?:lan|local|localdomain|home|home\.arpa|internal|intranet|corp|private))$/i;
 const ALREADY_FAKE = /^(02:00:00:00:|aa:aa:aa:aa:|00000000-0000-4000-8000-|10\.77\.|100\.100\.|203\.0\.|fe80::[0-9a-f]{1,4}$|fd00:db8::|2001:db8::|user\d+@example\.invalid$)/i;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 // A trailing "." (end of a sentence, or reverse DNS) doesn't stop a match; another digit group does.
@@ -124,6 +126,11 @@ class Scrubber {
     }
     [...domains].forEach((d, i) => this.#token(d, `example${i + 1}.internal`));
     for (const domain of domains) for (const word of domain.split(".")) this.#word(word);
+    // Package mirrors on the LAN (apt-cacher, a local mirror). Public ones stay readable.
+    let mirrors = 0;
+    for (const host of repositoryHosts(snapshot)) {
+      if (!isIP(host) && host !== "localhost" && LAN_NAME.test(host)) this.#token(host, `mirror-${++mirrors}.example.internal`);
+    }
     if (!fixture) return;
 
     for (const conn of [...snapshot.connections, ...(snapshot.backupServers ?? [])]) {
@@ -283,6 +290,27 @@ class Scrubber {
       this.#token(w, `x${this.#tokens.size + 1}`);
     }
   }
+}
+
+function repositoryHosts(snapshot: Snapshot): string[] {
+  const hosts = new Set<string>();
+  for (const conn of snapshot.connections) {
+    for (const node of conn.nodes) {
+      for (const file of (node.repositories?.files as Raw[] | undefined) ?? []) {
+        for (const repo of (file.repositories as Raw[] | undefined) ?? []) {
+          for (const uri of Array.isArray(repo.URIs) ? repo.URIs : []) {
+            try {
+              const host = new URL(String(uri)).hostname.replace(/^\[|\]$/g, "");
+              if (host) hosts.add(host.toLowerCase());
+            } catch {
+              // Not a URL apt fetches over the network (cdrom:, file:).
+            }
+          }
+        }
+      }
+    }
+  }
+  return [...hosts];
 }
 
 function collectKeys(value: unknown, keys: Set<string>): void {

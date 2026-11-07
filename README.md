@@ -6,11 +6,12 @@ It runs as one small container on your own network. It can't change anything in 
 
 ## What you get
 
-- **Findings with fixes.** 15 checks, each with why it matters and copy-paste commands:
+- **Findings with fixes.** 19 checks, each with why it matters and copy-paste commands:
   - **Backups:** no recent backup, not in any backup job (including guests only in *disabled* jobs, which Proxmox's own check misses), backups only on local disk, last backup failed, and a backup server running on a host it backs up.
   - **Storage and snapshots:** storage nearly full (one NAS counted once, however many names it has), snapshots older than 30 days.
   - **Configuration:** passwords or API keys in VM notes, guest agent not running, start at boot off, stopped guests holding disk, guests with no stated purpose.
   - **Proxmox itself:** node and cluster CA certificates expiring, duplicate IPs across servers, Proxmox versions with known security holes.
+  - **Updates:** a node still running an old kernel after an upgrade, Proxmox updates waiting, old kernels piling up (with the exact command to remove them safely), and package sources that quietly block updates, like the enterprise repository without a subscription, or Debian's security repository turned off.
 - **Recovery sheets.** For each guest: what it is, its disks and network, its newest backup, the exact `qmrestore` / `pct restore` command, how to restore it on a different host if the original is gone, and what to check afterwards. Print it or save it as a PDF.
 - **Changes.** Every scan is compared with the one before: guests added, resized, migrated or removed, Proxmox upgrades and reboots, backup jobs edited, and findings opened or resolved.
 - **A clear inventory** of every VM and container across all your servers: IPs, OS, size, and when each was last backed up.
@@ -118,6 +119,7 @@ HERA-PVE is meant for your LAN. For remote access, use Tailscale or a VPN.
 
 - **Backups come from Proxmox's backup task logs.** Proxmox doesn't let a read-only token list backup files, so HERA-PVE reads the last 60 days of task logs instead. They show which guest was backed up, when, to which storage, and the exact archive or PBS snapshot.
 - **Backup Server tokens get `DatastoreAudit`, not `Audit`.** PBS's `Audit` role includes `Sys.Audit`, which can read the server's system report, and that report contains the stored passwords of any remote it syncs with. HERA-PVE doesn't need it, and warns if a token has it.
+- **Updates** come from Proxmox's own package list, which shows each Proxmox package's installed and available version. The full update list, Debian's packages included, needs `Sys.Modify`, which can change the node, so HERA-PVE doesn't ask for it. It says so on every updates finding: run the full upgrade, not just the packages it lists.
 - **Guest IPs and OS** need Proxmox VE 9. On Proxmox VE 8, reading them needs a permission that also allows running commands inside guests, so HERA-PVE doesn't ask for it. It uses container interfaces and static IPs instead.
 
 ## Configuration

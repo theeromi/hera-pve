@@ -1,7 +1,7 @@
 // Records what each endpoint group could read, so a scan can say plainly
 // "the token could see X but not Y" on this Proxmox version.
 
-export const ACCESS_GROUPS = ["guestAgent", "vzdumpTasks", "lxcInterfaces", "certificates", "backupJobs"] as const;
+export const ACCESS_GROUPS = ["guestAgent", "vzdumpTasks", "lxcInterfaces", "certificates", "backupJobs", "updates"] as const;
 export type AccessGroup = (typeof ACCESS_GROUPS)[number];
 
 export const ACCESS_LABELS: Record<AccessGroup, string> = {
@@ -10,6 +10,7 @@ export const ACCESS_LABELS: Record<AccessGroup, string> = {
   lxcInterfaces: "LXC interfaces",
   certificates: "certificates",
   backupJobs: "backup jobs",
+  updates: "node updates",
 };
 
 export type Outcome = "ok" | "forbidden" | "unsupported" | "error";

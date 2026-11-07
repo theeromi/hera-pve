@@ -38,3 +38,14 @@ test("the backup server scan never calls endpoints that leak secrets or touch ha
     .join("\n");
   for (const forbidden of ["/report", "/certificates", "/config/remote", "/tape", "/scan"]) expect(code).not.toContain(forbidden);
 });
+
+test("the Proxmox VE scan never asks for the full update list", () => {
+  // /apt/update needs Sys.Modify, so a read-only token gets a 403; HERA-PVE uses /apt/versions instead.
+  const source = readFileSync(fileURLToPath(new URL("../src/collect/scan-connection.ts", import.meta.url)), "utf8");
+  const code = source
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//") && !line.startsWith("import "))
+    .join("\n");
+  expect(code).toContain("/apt/versions");
+  for (const forbidden of ["/apt/update", "/apt/changelog"]) expect(code).not.toContain(forbidden);
+});

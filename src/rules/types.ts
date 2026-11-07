@@ -13,6 +13,8 @@ export interface Thresholds {
   certWarnDays: number;
   /** The cluster CA is harder to rotate, so it warns earlier. */
   caWarnDays: number;
+  /** Old kernels: the newest this many stay installed, besides the running one. */
+  kernelKeepCount: number;
 }
 
 export const DEFAULT_THRESHOLDS: Thresholds = {
@@ -22,6 +24,7 @@ export const DEFAULT_THRESHOLDS: Thresholds = {
   snapshotMaxAgeDays: 30,
   certWarnDays: 30,
   caWarnDays: 180,
+  kernelKeepCount: 3,
 };
 
 export interface FindingTarget {

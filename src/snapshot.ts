@@ -88,6 +88,16 @@ export interface NodeSnapshot {
   online: boolean;
   status: Raw | null;
   certificates: Raw[] | null;
+  /**
+   * /apt/versions: Proxmox's own packages, each with the installed version (OldVersion)
+   * and the one apt would install now (Version). Debian's packages aren't listed, and the
+   * full update list (/apt/update) needs Sys.Modify. Absent in scans before HERA-PVE 0.4.
+   */
+  packages?: Raw[] | null;
+  /** /apt/repositories: sources files, Proxmox's standard repos and its warnings. Passwords in URIs are removed. */
+  repositories?: Raw | null;
+  /** The node's subscription status ("active", "notfound"...). Never the key. */
+  subscription?: string | null;
 }
 
 export interface GuestSnapshot {

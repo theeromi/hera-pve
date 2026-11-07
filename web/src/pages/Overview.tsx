@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { OverviewDto } from "../../../src/server/dto.ts";
+import type { NodeUpdates, OverviewDto } from "../../../src/server/dto.ts";
 import { api, useApi } from "../api.ts";
 import { FindingCard } from "../components/FindingCard.tsx";
 import { Card, Empty, ErrorBox, Loading, PageHeader, Pill, SeverityChip, UsageBar } from "../components/ui.tsx";
@@ -105,7 +105,10 @@ export function Overview() {
                       <strong>{s.name}</strong>
                       <div className="muted small">{s.host}</div>
                     </td>
-                    <td>{s.status === "failed" ? <Pill tone="bad">not scanned</Pill> : s.pveVersion}</td>
+                    <td>
+                      {s.status === "failed" ? <Pill tone="bad">not scanned</Pill> : s.pveVersion}
+                      <UpdatesLine updates={s.updates} cluster={s.nodes.length > 1} />
+                    </td>
                     <td>
                       {s.guests ? (
                         <>
@@ -211,5 +214,30 @@ export function Overview() {
         </div>
       </div>
     </>
+  );
+}
+
+/** Per node: a reboot it owes, and Proxmox packages waiting. Debian's packages aren't visible to the token. */
+function UpdatesLine({ updates, cluster }: { updates: NodeUpdates[]; cluster: boolean }) {
+  if (!updates.length) return null;
+  return (
+    <div className="chips updates-line">
+      {updates.map((u) => {
+        const who = cluster ? `${u.node}: ` : "";
+        if (!u.rebootFor && !u.pending) {
+          return (
+            <span key={u.node} className="muted small">
+              {who}Proxmox packages current
+            </span>
+          );
+        }
+        return (
+          <Link key={u.node} to="/findings" className="chips">
+            {u.rebootFor ? <Pill tone="warn">{who}reboot needed</Pill> : null}
+            {u.pending ? <Pill tone="info">{who}{plural(u.pending, "update")}</Pill> : null}
+          </Link>
+        );
+      })}
+    </div>
   );
 }

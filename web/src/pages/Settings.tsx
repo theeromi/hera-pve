@@ -12,6 +12,7 @@ const THRESHOLDS: Array<{ key: keyof SettingsShape["thresholds"]; label: string;
   { key: "storageCriticalPct", label: "Storage critical at", unit: "%" },
   { key: "certWarnDays", label: "Warn before a node certificate expires", unit: "days" },
   { key: "caWarnDays", label: "Warn before the cluster CA expires", unit: "days" },
+  { key: "kernelKeepCount", label: "Old kernels: keep the newest", unit: "kernels" },
 ];
 
 export function Settings() {

@@ -212,7 +212,22 @@ class ConnectionScan {
       this.#attempt<Raw[]>(`${base}/storage`),
     ]);
     snap.storage.byNode.push({ node: name, entries: storage });
-    return { name, ip, online: true, status, certificates };
+    // Sys.Audit reads these three. /apt/update (the full update list) needs Sys.Modify, so it's never called.
+    const [packages, repositories, subscription] = await Promise.all([
+      this.#attempt<Raw[]>(`${base}/apt/versions`, "updates"),
+      this.#attempt<Raw>(`${base}/apt/repositories`, "updates"),
+      this.#attempt<Raw>(`${base}/subscription`, "updates"),
+    ]);
+    return {
+      name,
+      ip,
+      online: true,
+      status,
+      certificates,
+      packages: packages ? trimPackages(packages) : null,
+      repositories: repositories ? trimRepositories(repositories) : null,
+      subscription: typeof subscription?.status === "string" ? subscription.status.toLowerCase() : null,
+    };
   }
 
   async #scanGuest(resource: Raw, online: Set<string>): Promise<GuestSnapshot> {
@@ -398,6 +413,45 @@ function listNodes(clusterStatus: Raw[] | null, resources: Raw[]): Array<{ name:
   return resources
     .filter((r) => r.type === "node")
     .map((r) => ({ name: String(r.node), ip: null, online: r.status === "online" }));
+}
+
+const PACKAGE_FIELDS = ["Package", "OldVersion", "Version", "CurrentState", "Origin", "RunningKernel", "ManagerVersion"];
+
+/** Keeps what the rules read; drops each package's description text. */
+export function trimPackages(list: Raw[]): Raw[] {
+  return list.slice(0, 2000).map((p) => Object.fromEntries(PACKAGE_FIELDS.filter((k) => k in p).map((k) => [k, p[k]])));
+}
+
+/**
+ * A repository URI can carry a login (https://user:password@host/...), and its comments are
+ * free text. Both are dropped before anything is stored.
+ */
+export function trimRepositories(raw: Raw): Raw {
+  const files = Array.isArray(raw.files) ? (raw.files as Raw[]) : [];
+  return {
+    "standard-repos": Array.isArray(raw["standard-repos"]) ? raw["standard-repos"] : [],
+    // Parse errors quote the line they failed on, login included.
+    errors: Array.isArray(raw.errors) ? (raw.errors as Raw[]).slice(0, 200).map(withoutLogins) : [],
+    infos: Array.isArray(raw.infos) ? (raw.infos as Raw[]).slice(0, 500).map(withoutLogins) : [],
+    files: files.slice(0, 200).map((file) => ({
+      path: file.path,
+      "file-type": file["file-type"],
+      repositories: (Array.isArray(file.repositories) ? (file.repositories as Raw[]) : []).slice(0, 200).map((repo) => {
+        const { Comment: _comment, ...rest } = repo;
+        return { ...rest, URIs: Array.isArray(repo.URIs) ? repo.URIs.map((uri) => withoutLogin(String(uri))) : [] };
+      }),
+    })),
+  };
+}
+
+export function withoutLogin(uri: string): string {
+  return uri.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
+}
+
+function withoutLogins(entry: Raw): Raw {
+  return Object.fromEntries(
+    Object.entries(entry).map(([k, v]) => [k, typeof v === "string" ? v.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*@/gi, "$1") : v]),
+  );
 }
 
 /** The VM config's `agent` property: "1", "0", or "enabled=1,fstrim_cloned_disks=1" and similar. */

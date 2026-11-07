@@ -43,9 +43,19 @@ export interface ServerSummary {
   failure?: string;
   clusterName: string | null;
   nodes: string[];
+  /** Per node, from Proxmox's own packages. Empty for scans made before HERA-PVE read them. */
+  updates: NodeUpdates[];
   guests: number;
   backedUpRecently: number;
   findings: SeverityCounts;
+}
+
+export interface NodeUpdates {
+  node: string;
+  /** Proxmox packages with a newer version available. */
+  pending: number;
+  /** The kernel the node switches to when it reboots, if it's newer than the running one. */
+  rebootFor: string | null;
 }
 
 export interface BackupServerSummary {
