@@ -1,6 +1,6 @@
 {
   "name": "hera-pve",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "HERA-PVE: read-only Proxmox VE audit: inventory, findings with fixes, recovery sheets",
   "type": "module",
