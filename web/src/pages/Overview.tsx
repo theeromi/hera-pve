@@ -8,25 +8,33 @@ import { Link } from "../router.tsx";
 
 export function Overview() {
   const [scanError, setScanError] = useState<string>();
-  const [polling, setPolling] = useState(false);
-  const { data, error, reload } = useApi<OverviewDto>("/overview", polling ? 3000 : undefined);
+  // Set from the click until the server's answer arrives, so a second click can't start a second scan.
+  const [starting, setStarting] = useState(false);
+  // Poll while the server says a scan is running, however it started: this button, Setup, or the schedule.
+  const [watching, setWatching] = useState(false);
+  const { data, error, reload } = useApi<OverviewDto>("/overview", watching ? 3000 : undefined);
   useEffect(() => {
-    if (polling && data && !data.scanning) setPolling(false);
-  }, [polling, data]);
+    if (!data) return;
+    setWatching(data.scanning);
+    setStarting(false);
+  }, [data]);
 
   if (error) return <ErrorBox message={error} />;
   if (!data) return <Loading />;
 
   const scanNow = async () => {
     setScanError(undefined);
+    setStarting(true);
     try {
       await api("/scans", { method: "POST" });
-      setPolling(true);
+      // The server marks the scan as running before it answers, so this reload sees it and starts the polling.
       reload();
     } catch (err) {
+      setStarting(false);
       setScanError(err instanceof Error ? err.message : String(err));
     }
   };
+  const busy = starting || data.scanning;
 
   const guests = data.counts.vms + data.counts.containers;
   if (!data.scan && data.counts.servers === 0) {
@@ -52,8 +60,8 @@ export function Overview() {
             : "No scans yet."
         }
         actions={
-          <button type="button" className="btn btn-primary" onClick={scanNow} disabled={data.scanning}>
-            {data.scanning ? "Scanning…" : "Scan now"}
+          <button type="button" className="btn btn-primary" onClick={scanNow} disabled={busy}>
+            {busy ? "Scanning…" : "Scan now"}
           </button>
         }
       />
