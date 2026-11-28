@@ -80,7 +80,7 @@ In a Proxmox **LXC**, turn on *Options → Features → nesting* (and *keyctl* f
 docker compose pull && docker compose up -d
 ```
 
-Your data stays in the `hera-data` volume. `:latest` is the newest release; pin a version such as `:0.1.0` in `docker-compose.yml` to upgrade only when you choose.
+Your data stays in the `hera-data` volume. `:latest` is the newest release; pin a version such as `:0.5.0` in `docker-compose.yml` to upgrade only when you choose.
 
 ### Forgot your login?
 
