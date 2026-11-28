@@ -23,7 +23,7 @@ export function trustProxySetting(value: string | undefined): false | string[] |
 }
 
 /** Names only a LAN can resolve; a public website can't point one of these at you. */
-const LAN_SUFFIXES = [".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".localhost", ".intranet", ".private", ".corp"];
+export const LAN_SUFFIXES = [".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain", ".localhost", ".intranet", ".private", ".corp"];
 
 /**
  * Whether to answer a request for this Host. A DNS-rebinding page reaches the server

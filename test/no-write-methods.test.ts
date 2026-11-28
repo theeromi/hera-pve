@@ -49,3 +49,11 @@ test("the Proxmox VE scan never asks for the full update list", () => {
   expect(code).toContain("/apt/versions");
   for (const forbidden of ["/apt/update", "/apt/changelog"]) expect(code).not.toContain(forbidden);
 });
+
+test("notifications live outside src/proxmox and never use the Proxmox client", () => {
+  // Notifications POST to the targets the user adds; that code must not be able to reach a Proxmox server.
+  const notifyDir = fileURLToPath(new URL("../src/notify", import.meta.url));
+  const imports = sourceFiles(notifyDir).flatMap((file) => [...readFileSync(file, "utf8").matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]!));
+  expect(imports.length).toBeGreaterThan(0);
+  expect(imports.filter((path) => path.includes("proxmox/") || path.includes("/collect/"))).toEqual([]);
+});

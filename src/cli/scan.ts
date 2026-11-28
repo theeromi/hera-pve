@@ -6,13 +6,14 @@ import { PRODUCT_NAME } from "../product.ts";
 import { SEVERITIES } from "../rules/types.ts";
 import { scanAndStore } from "../service.ts";
 import { scannable } from "../connections.ts";
-import { cwd, openDb, printEnvProblems, registry, taskDaysFromEnv } from "./common.ts";
+import { Notifier } from "../notify/notifier.ts";
+import { cwd, openDb, printEnvProblems, problemsOf, registry, taskDaysFromEnv } from "./common.ts";
 import { formatSummary } from "./summary.ts";
 
 const { values } = parseArgs({ options: { json: { type: "boolean", default: false } } });
 
 const db = openDb();
-const { known, envProblems } = registry(db);
+const { known, envProblems, box } = registry(db);
 printEnvProblems(envProblems);
 for (const k of known()) if (k.problem) console.error(`Skipping ${k.config.name ?? k.config.id}: ${k.problem}`);
 const connections = scannable(known());
@@ -22,6 +23,8 @@ if (connections.length === 0) {
 }
 console.log(`${PRODUCT_NAME} scan of ${connections.length} connection(s)…\n`);
 const outcome = await scanAndStore(db, connections, "manual", { taskDays: taskDaysFromEnv() });
+// Started now, awaited before exiting: the scan is already saved and its summary prints meanwhile.
+const notified = new Notifier(db, box, { log: (message) => console.error(message) }).afterScan(outcome, problemsOf(known()));
 
 console.log(formatSummary(outcome.snapshot));
 console.log(
@@ -39,5 +42,6 @@ if (values.json) {
   console.log(`Snapshot also written to ${relative(cwd, file)}`);
 }
 
+await notified;
 db.close();
 process.exitCode = outcome.record.status === "failed" ? 1 : 0;

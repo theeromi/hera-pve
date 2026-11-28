@@ -8,7 +8,7 @@ Every change has to keep these true. Pull requests that break one won't be merge
 
 1. **Read-only, always.** The code that talks to Proxmox (`src/proxmox/`) can only send `GET` requests, and a test fails if `POST`, `PUT`, `PATCH` or `DELETE` appears there. Never call an endpoint that changes something or starts a task.
 2. **No extra permissions.** HERA-PVE asks for Proxmox's audit roles only: `PVEAuditor` on Proxmox VE, `DatastoreAudit` on Proxmox Backup Server. If a check needs more than that, it doesn't get built. Say which privilege an endpoint needs in your pull request, and how you checked.
-3. **No outbound connections** except to the servers the user added. No telemetry, update checks, fonts or scripts from a CDN.
+3. **No outbound connections** except to the servers and the notification targets the user added. No telemetry, update checks, fonts or scripts from a CDN. Notifications (`src/notify/`) carry a summary only: never notes, IP addresses, MAC addresses or tokens.
 4. **No real lab data in the repo.** Scans contain IP addresses, MAC addresses, host names and VM notes. Test data must be scrubbed first: `pnpm scrub <scan id or snapshot file>` writes a scrubbed fixture. Read it before you commit it.
 5. **Tokens never leak.** They're never logged, printed, returned by the API, or written to snapshots or error messages.
 6. **Commands users paste as root are quoted.** Every value that goes into one passes through `shellArg()` in `src/rules/shell.ts`. `test/shell.test.ts` plants shell syntax in names to check this.
@@ -52,6 +52,7 @@ With no servers added, HERA-PVE doesn't scan, so the imported scan stays on scre
 | `src/recovery/` | Recovery sheets |
 | `src/changes/` | Comparing two scans |
 | `src/server/` | The web server, login and the API |
+| `src/notify/` | Notifications: which events fire, what each channel sends, and the sender |
 | `web/` | The React web UI |
 | `test/` | Tests, and scrubbed scans in `test/fixtures/` |
 

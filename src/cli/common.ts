@@ -19,6 +19,11 @@ export function registry(db: Database): { known: () => KnownConnection[]; envPro
   return { known: connectionRegistry(db, box, env.connections), envProblems: env.problems, box };
 }
 
+/** Servers a scan has to skip, such as one whose stored token can't be decrypted. */
+export function problemsOf(known: KnownConnection[]): Array<{ id: string; name: string; problem: string }> {
+  return known.filter((k) => k.problem).map((k) => ({ id: k.config.id, name: k.config.name ?? k.config.host, problem: k.problem! }));
+}
+
 export function printEnvProblems(problems: string[]): void {
   if (problems.length) console.error(`Problems in .env (those servers are skipped):\n${problems.map((p) => `  - ${p}`).join("\n")}`);
 }

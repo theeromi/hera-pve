@@ -9,7 +9,11 @@ import type { SecretBox } from "../secrets.ts";
 import { probeCertificate, testConnection } from "./connect.ts";
 import type { Database } from "../db/database.ts";
 import { deleteFindingAck, documentedGuests, saveFindingAck, saveGuestNote } from "../db/notes.ts";
+import { createTarget, deleteTarget, getHeraUrl, getTarget, listTargets, setHeraUrl, updateTarget } from "../db/notifications.ts";
 import { replaceFindings } from "../db/scans.ts";
+import { EVENT_IDS, TARGET_KINDS, type NotifyEvent, type TargetKind } from "../notify/catalog.ts";
+import type { Notifier } from "../notify/notifier.ts";
+import { parseHeraUrl, parseTarget, targetView } from "../notify/targets.ts";
 import { getSettings, setSetting, type Settings } from "../db/settings.ts";
 import { buildRecoverySheet, recoveryMarkdown } from "../recovery/sheet.ts";
 import { buildReport } from "../report/build.ts";
@@ -30,7 +34,7 @@ import {
   type User,
 } from "./auth.ts";
 import { PRODUCT_VERSION } from "../product.ts";
-import type { SessionDto, SettingsDto } from "./dto.ts";
+import type { NotificationsDto, SessionDto, SettingsDto } from "./dto.ts";
 import { changesView, currentFindings, guestDetail, guestRows, LatestScan, overview, scansList, setupView, stores } from "./views.ts";
 
 export interface AppOptions {
@@ -41,6 +45,8 @@ export interface AppOptions {
   secretBox?: SecretBox;
   envProblems?: string[];
   scheduler?: Scheduler;
+  /** Sends notifications; needed for "Send test". */
+  notifier?: Notifier;
   /** Built web UI (dist/web). */
   staticDir?: string;
   /** Required to create the first account; printed to the console at startup. */
@@ -86,6 +92,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false, trustProxy: options.trustProxy ?? false, bodyLimit: 64 * 1024 });
   const latest = new LatestScan(db);
   const limiter = new LoginLimiter();
+  // "Send test" reaches out to another server, so it can't be used to hammer one.
+  const testLimiter = new LoginLimiter(5, 60_000);
   let setupCode = options.setupCode;
 
   app.addHook("onSend", async (request, reply, payload) => {
@@ -407,6 +415,94 @@ export function buildApp(options: AppOptions): FastifyInstance {
       l.findings = runRules(l.snapshot, next.thresholds, documentedGuests(db));
     }
     return { settings: getSettings(db), username: request.user!.username } satisfies SettingsDto;
+  });
+
+  // --- Notifications ------------------------------------------------------------
+
+  const box = options.secretBox;
+  const notificationsView = (): NotificationsDto => ({ heraUrl: getHeraUrl(db), targets: box ? listTargets(db, box).map(targetView) : [] });
+  const noBox = (reply: FastifyReply) => reply.code(503).send({ error: "Notifications aren't available in this process." });
+  const eventsSchema = { type: "array", items: { type: "string", enum: EVENT_IDS }, uniqueItems: true, maxItems: EVENT_IDS.length };
+  const targetName = { type: "string", minLength: 1, maxLength: 80 };
+
+  app.get("/api/notifications", async (): Promise<NotificationsDto> => notificationsView());
+
+  app.put<{ Body: { heraUrl: string } }>(
+    "/api/notifications/address",
+    { schema: { body: { type: "object", required: ["heraUrl"], additionalProperties: false, properties: { heraUrl: { type: "string", maxLength: 500 } } } } },
+    async (request, reply) => {
+      const parsed = parseHeraUrl(request.body.heraUrl);
+      if ("error" in parsed) return reply.code(400).send({ error: parsed.error });
+      setHeraUrl(db, parsed.url);
+      return notificationsView();
+    },
+  );
+
+  app.post<{ Body: { kind: TargetKind; name: string; url: string; topic?: string; token?: string; events: NotifyEvent[]; details: boolean } }>(
+    "/api/notifications/targets",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["kind", "name", "url", "events", "details"],
+          additionalProperties: false,
+          properties: {
+            kind: { type: "string", enum: ["webhook", "ntfy", "discord"] },
+            name: targetName,
+            url: { type: "string", maxLength: 2048 },
+            topic: { type: "string", maxLength: 64 },
+            token: { type: "string", maxLength: 1024 },
+            events: eventsSchema,
+            details: { type: "boolean" },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!box) return noBox(reply);
+      const { kind, name, url, topic, token, events, details } = request.body;
+      const parsed = parseTarget({ kind, url, topic, token });
+      if ("error" in parsed) return reply.code(400).send({ error: parsed.error });
+      const label = TARGET_KINDS.find((k) => k.kind === kind)!.label;
+      const target = createTarget(db, box, { kind, name: name.trim() || label, secret: parsed.secret, events, details });
+      return { target: targetView(target), ...notificationsView() };
+    },
+  );
+
+  app.put<{ Params: { id: string }; Body: { name: string; events: NotifyEvent[]; details: boolean; enabled: boolean } }>(
+    "/api/notifications/targets/:id",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["name", "events", "details", "enabled"],
+          additionalProperties: false,
+          properties: { name: targetName, events: eventsSchema, details: { type: "boolean" }, enabled: { type: "boolean" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { name, events, details, enabled } = request.body;
+      const current = box ? getTarget(db, box, request.params.id) : undefined;
+      if (!updateTarget(db, request.params.id, { name: name.trim() || current?.name || "Target", events, details, enabled })) return reply.code(404).send({ error: "No such notification target." });
+      return notificationsView();
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/notifications/targets/:id", async (request, reply) =>
+    deleteTarget(db, request.params.id) ? notificationsView() : reply.code(404).send({ error: "No such notification target." }),
+  );
+
+  app.post<{ Params: { id: string } }>("/api/notifications/targets/:id/test", async (request, reply) => {
+    if (!box || !options.notifier) return noBox(reply);
+    if (!getTarget(db, box, request.params.id)) return reply.code(404).send({ error: "No such notification target." });
+    const wait = testLimiter.attempt(request.ip);
+    if (wait) {
+      reply.header("Retry-After", String(wait));
+      return reply.code(429).send({ error: `That's a lot of tests. Try again in ${wait} seconds.` });
+    }
+    const result = await options.notifier.sendTest(request.params.id);
+    return { ok: result?.ok ?? false, error: result?.error ?? null, ...notificationsView() };
   });
 
   app.get<{ Querystring: { redact?: string } }>("/api/report.md", async (request, reply) => {

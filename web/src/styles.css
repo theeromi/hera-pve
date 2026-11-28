@@ -1033,3 +1033,106 @@ ul.plain li {
 .backup-server .table {
   margin-top: 6px;
 }
+
+/* Settings: notifications */
+.settings-section {
+  margin-top: 18px;
+}
+.form-status {
+  margin: 0;
+}
+.address-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 400;
+}
+.address-row input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.add-target {
+  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.add-target h3 {
+  margin: 0;
+}
+.add-target .segmented {
+  align-self: flex-start;
+}
+.target-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.target {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 12px 14px;
+  background: var(--panel);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.target .warn-box,
+.target .error-box {
+  margin: 0;
+}
+.target-off .target-head strong,
+.target-off .target-address {
+  color: var(--muted);
+}
+.target-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.target-head strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.target-address,
+.target-status {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+fieldset.checks {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+fieldset.checks legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+.checks .check,
+.target > .check,
+.add-target > .check {
+  align-items: flex-start;
+  font-weight: 400;
+}
+.checks .check input,
+.target > .check input,
+.add-target > .check input {
+  margin-top: 3px;
+  flex: none;
+}
+.check small {
+  display: block;
+}
+.form label.check {
+  flex-direction: row;
+  gap: 6px;
+  font-weight: 400;
+}

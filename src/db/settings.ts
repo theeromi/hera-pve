@@ -22,7 +22,8 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export function getSettings(db: Database): Settings {
   const rows = db.prepare("SELECT key, value FROM settings").all() as Array<{ key: string; value: string }>;
-  const stored = Object.fromEntries(rows.map((r) => [r.key, JSON.parse(r.value) as unknown]));
+  // Other modules keep their own keys here (the notification address); only these belong to Settings.
+  const stored = Object.fromEntries(rows.filter((r) => Object.hasOwn(DEFAULT_SETTINGS, r.key)).map((r) => [r.key, JSON.parse(r.value) as unknown]));
   return {
     ...DEFAULT_SETTINGS,
     ...stored,

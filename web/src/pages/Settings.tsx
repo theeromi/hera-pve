@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Settings as SettingsShape, SettingsDto } from "../../../src/server/dto.ts";
 import { api, useApi } from "../api.ts";
+import { NotificationsCard } from "../components/Notifications.tsx";
 import { Card, ErrorBox, Loading, PageHeader } from "../components/ui.tsx";
 import { Link } from "../router.tsx";
 
@@ -107,6 +108,9 @@ export function Settings() {
             </div>
           </Card>
         </div>
+      </div>
+      <div className="settings-section">
+        <NotificationsCard />
       </div>
     </>
   );

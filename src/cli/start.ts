@@ -13,7 +13,8 @@ import { newSetupCode, userCount } from "../server/auth.ts";
 import { hostnamesSetting, trustProxySetting } from "../server/network.ts";
 import { scanAndStore } from "../service.ts";
 import { scannable } from "../connections.ts";
-import { cwd, openDb, printEnvProblems, registry } from "./common.ts";
+import { Notifier } from "../notify/notifier.ts";
+import { cwd, openDb, printEnvProblems, problemsOf, registry } from "./common.ts";
 
 // `pnpm start`: the long-running HERA-PVE process. It scans on a schedule and
 // serves the web UI from the same database.
@@ -27,6 +28,7 @@ const host = process.env.HERA_HOST ?? "0.0.0.0";
 const port = Number(process.env.HERA_PORT ?? 8080);
 const last = listScans(db, 1)[0];
 const log = (message: string) => console.log(`${new Date().toISOString().slice(0, 19).replace("T", " ")}  ${message}`);
+const notifier = new Notifier(db, box, { log });
 
 const scheduler = new Scheduler({
   intervalMinutes,
@@ -34,11 +36,18 @@ const scheduler = new Scheduler({
   run: async () => {
     const connections = scannable(known());
     if (connections.length === 0) {
-      log("No servers to scan yet. Add one in the web UI under Setup.");
+      log(
+        known().length === 0
+          ? "No servers to scan yet. Add one in the web UI under Setup."
+          : "Every server needs attention in Setup (its stored token can't be decrypted), so there's nothing to scan.",
+      );
       return;
     }
     log(`Scanning ${connections.length} server(s)…`);
-    const { record, changes, pruned } = await scanAndStore(db, connections, "schedule");
+    const outcome = await scanAndStore(db, connections, "schedule");
+    // Not awaited: notifications go out beside the next steps and never hold up the scan.
+    void notifier.afterScan(outcome, problemsOf(known()));
+    const { record, changes, pruned } = outcome;
     const failed = record.summary.connections.filter((c) => c.status === "failed").map((c) => c.name);
     log(
       `Scan #${record.id} ${record.status}. Findings: ${SEVERITIES.map((s) => `${record.summary.findings[s]} ${s}`).join(", ")}.` +
@@ -58,6 +67,7 @@ const app = buildApp({
   secretBox: box,
   envProblems,
   scheduler,
+  notifier,
   setupCode,
   dataDir: dataDir(cwd),
   staticDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
@@ -85,6 +95,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     log("Stopping after any scan in progress…");
     await scheduler.stop();
+    // Docker waits 10 s before killing the container; a send still going after 5 s is dropped.
+    await notifier.idle(5_000);
     await app.close();
     db.close();
     process.exit(0);

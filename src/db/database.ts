@@ -89,6 +89,31 @@ const MIGRATIONS: string[] = [
   -- Proxmox Backup Servers are added the same way.
   ALTER TABLE connections ADD COLUMN kind TEXT NOT NULL DEFAULT 'pve' CHECK (kind IN ('pve', 'pbs'));
   `,
+  `
+  -- Where notifications go. Everything that addresses a target (its URL, ntfy topic and
+  -- any token) is encrypted together in secret, like server tokens (see src/secrets.ts).
+  CREATE TABLE notification_targets (
+    id             TEXT PRIMARY KEY,
+    kind           TEXT NOT NULL CHECK (kind IN ('webhook', 'ntfy', 'discord')),
+    name           TEXT NOT NULL,
+    secret         TEXT NOT NULL,
+    events         TEXT NOT NULL, -- JSON array of event ids
+    details        INTEGER NOT NULL DEFAULT 0,
+    enabled        INTEGER NOT NULL DEFAULT 1,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    last_sent_at   TEXT,
+    last_error     TEXT,
+    last_error_at  TEXT,
+    last_digest_at TEXT
+  );
+
+  -- What the notifier remembers between scans, such as which servers were failing, so each is sent once.
+  CREATE TABLE notification_state (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  `,
 ];
 
 export type Database = DatabaseSync;

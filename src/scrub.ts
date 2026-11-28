@@ -44,6 +44,22 @@ const AT_NAME = /(?<![\w.@%+-])([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+)(?:!([A-Za-z0
 const MAC_IFACE = /\benx([0-9a-f]{12})\b/gi;
 const IPV6 = /(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Za-z:])/g;
 
+/**
+ * For text that leaves HERA-PVE in a message, such as a notification: addresses,
+ * certificates, fingerprints and e-mail addresses become placeholders. Unlike scrubbing,
+ * nothing has to stay comparable, so nothing is replaced with a lookalike.
+ */
+export function redactText(text: string): string {
+  return text
+    .replace(PEM, "[certificate]")
+    .replace(FINGERPRINT, "[fingerprint]")
+    .replace(MAC_IFACE, "[interface]")
+    .replace(MAC, "[MAC]")
+    .replace(AT_NAME, (m: string, _user: string, domain: string) => (domain.includes(".") ? "[e-mail]" : m))
+    .replace(IPV4, (m) => (isIP(m) === 4 ? "[IP]" : m))
+    .replace(IPV6, (m) => (isIP(m) === 6 ? "[IP]" : m));
+}
+
 export function scrubSnapshot(input: Snapshot, level: ScrubLevel): ScrubResult {
   const { snapshots, leaks } = scrubSnapshots([input], level);
   return { snapshot: snapshots[0]!, leaks };

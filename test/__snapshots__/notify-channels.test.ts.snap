@@ -1,0 +1,156 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`what each channel sends > Discord: embeds, and nobody can be pinged 1`] = `
+{
+  "allowed_mentions": {
+    "parse": [],
+  },
+  "content": "1 server not scanned, 2 new findings, 1 failed backup, 1 fixed",
+  "embeds": [
+    {
+      "color": 13114910,
+      "description": "Its stored token can't be used any more. Enter it again in Setup.",
+      "title": "Couldn't scan server-d: needs attention in Setup",
+      "url": "http://hera.lan:8080/setup",
+    },
+    {
+      "color": 14239759,
+      "description": "VM 902 "guest-07" on server-a
+If this guest's disk or host fails, there is nothing recent to restore from.",
+      "title": "High: No recent backup",
+      "url": "http://hera.lan:8080/guests/pve1/902",
+    },
+    {
+      "color": 14239759,
+      "description": "VM 200 "guest-12" on server-c
+If this guest's disk or host fails, there is nothing recent to restore from.",
+      "title": "High: No recent backup",
+      "url": "http://hera.lan:8080/guests/pve3/200",
+    },
+    {
+      "color": 12024095,
+      "description": "VM 902 "guest-07" on server-a
+A failing backup gives no warning until you need to restore.",
+      "title": "Medium: Last backup failed",
+      "url": "http://hera.lan:8080/guests/pve1/902",
+    },
+    {
+      "color": 1409085,
+      "description": "VM 201 "guest-13" on server-c
+If this guest's disk or host fails, there is nothing recent to restore from.",
+      "title": "Fixed: No recent backup",
+      "url": "http://hera.lan:8080/guests/pve3/201",
+    },
+  ],
+  "username": "HERA-PVE",
+}
+`;
+
+exports[`what each channel sends > generic webhook: the documented JSON 1`] = `
+{
+  "digest": null,
+  "items": [
+    {
+      "about": "server",
+      "event": "server-failed",
+      "id": "3633843db0001604",
+      "link": "http://hera.lan:8080/setup",
+      "server": "server-d",
+      "severity": null,
+      "target": null,
+      "title": "Needs attention in Setup",
+      "was": null,
+      "why": null,
+    },
+    {
+      "about": "finding",
+      "event": "finding-new",
+      "id": "e2da5d9ae420736d",
+      "link": "http://hera.lan:8080/guests/pve1/902",
+      "server": "server-a",
+      "severity": "high",
+      "target": "VM 902 "guest-07"",
+      "title": "No recent backup",
+      "was": null,
+      "why": null,
+    },
+    {
+      "about": "finding",
+      "event": "finding-new",
+      "id": "3f1411b942f96c31",
+      "link": "http://hera.lan:8080/guests/pve3/200",
+      "server": "server-c",
+      "severity": "high",
+      "target": "VM 200 "guest-12"",
+      "title": "No recent backup",
+      "was": null,
+      "why": null,
+    },
+    {
+      "about": "finding",
+      "event": "backup-failed",
+      "id": "0fa87cc672c53fca",
+      "link": "http://hera.lan:8080/guests/pve1/902",
+      "server": "server-a",
+      "severity": "medium",
+      "target": "VM 902 "guest-07"",
+      "title": "Last backup failed",
+      "was": null,
+      "why": null,
+    },
+    {
+      "about": "finding",
+      "event": "resolved",
+      "id": "112771365514ef40",
+      "link": "http://hera.lan:8080/guests/pve3/201",
+      "server": "server-c",
+      "severity": "high",
+      "target": "VM 201 "guest-13"",
+      "title": "No recent backup",
+      "was": null,
+      "why": null,
+    },
+  ],
+  "kind": "scan",
+  "link": "http://hera.lan:8080/changes/42",
+  "scan": {
+    "id": 42,
+    "startedAt": "2026-11-28T12:00:00.000Z",
+    "status": "ok",
+  },
+  "schema": "hera-pve.notification.v1",
+  "sentAt": "2026-11-28T12:00:05.000Z",
+  "source": "HERA-PVE",
+  "text": "Couldn't scan server-d: needs attention in Setup
+High: No recent backup (VM 902 "guest-07" on server-a)
+High: No recent backup (VM 200 "guest-12" on server-c)
+Medium: Last backup failed (VM 902 "guest-07" on server-a)
+Fixed: No recent backup (VM 201 "guest-13" on server-c)",
+  "title": "1 server not scanned, 2 new findings, 1 failed backup, 1 fixed",
+}
+`;
+
+exports[`what each channel sends > ntfy: title, priority, tags and a click link, published as JSON to the server's root 1`] = `
+{
+  "actions": [
+    {
+      "action": "view",
+      "label": "Open HERA-PVE",
+      "url": "http://hera.lan:8080/changes/42",
+    },
+  ],
+  "click": "http://hera.lan:8080/changes/42",
+  "message": "Couldn't scan server-d: needs attention in Setup
+High: No recent backup (VM 902 "guest-07" on server-a)
+High: No recent backup (VM 200 "guest-12" on server-c)
+Medium: Last backup failed (VM 902 "guest-07" on server-a)
+Fixed: No recent backup (VM 201 "guest-13" on server-c)",
+  "priority": 4,
+  "tags": [
+    "electric_plug",
+    "hera-pve",
+  ],
+  "title": "1 server not scanned, 2 new findings, 1 failed backup, 1 fixed",
+  "topic": "hera-7f3k2q9x",
+}
+`;

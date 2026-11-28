@@ -6,8 +6,9 @@ import type { Settings } from "../db/settings.ts";
 import type { RecoverySheet } from "../recovery/sheet.ts";
 import type { Address, StorageLocation } from "../rules/lab.ts";
 import type { Finding, Severity } from "../rules/types.ts";
+import type { NotifyEvent, TargetKind } from "../notify/catalog.ts";
 
-export type { ChangeSet, RecoverySheet, Settings, Severity, StorageLocation };
+export type { ChangeSet, NotifyEvent, RecoverySheet, Settings, Severity, StorageLocation, TargetKind };
 
 export interface SessionDto {
   user: { username: string } | null;
@@ -218,4 +219,29 @@ export interface SetupDto {
 export interface SettingsDto {
   settings: Settings;
   username: string;
+}
+
+export interface NotificationTargetDto {
+  id: string;
+  kind: TargetKind;
+  name: string;
+  /** Where it sends, with the secret parts hidden. The full address never leaves the server. */
+  address: string;
+  /** An access token or Authorization header is stored (never shown). */
+  hasToken: boolean;
+  events: NotifyEvent[];
+  details: boolean;
+  enabled: boolean;
+  warnings: string[];
+  /** Set when its stored address can't be decrypted. */
+  problem: string | null;
+  lastSentAt: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+}
+
+export interface NotificationsDto {
+  /** HERA-PVE's own address, for links. Empty means notifications carry no link. */
+  heraUrl: string;
+  targets: NotificationTargetDto[];
 }

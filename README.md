@@ -18,6 +18,7 @@ It runs as one small container on your own network. It can't change anything in 
 - **Changes.** Every scan is compared with the one before: guests added, resized, migrated or removed, Proxmox upgrades and reboots, backup jobs edited, and findings opened or resolved.
 - **A clear inventory** of every VM and container across all your servers: IPs, OS, size, and when each was last backed up.
 - **Several servers**, whether standalone or clustered, scanned in parallel every 6 hours.
+- **Notifications (optional).** A new critical or high finding, a failed backup or a server that can't be scanned can reach you through a webhook (n8n, Home Assistant), ntfy or Discord, once, as it happens. They carry a short summary and a link back, never notes, IPs or tokens. See [docs/notifications.md](docs/notifications.md).
 - **Proxmox Backup Server, too (optional).** Connect your PBS and HERA-PVE checks that each guest's backups are still there and passed verification. It also flags guests from different servers that share a backup group, and datastores with no verify job or no garbage collection. Recovery sheets then skip a backup that's been deleted or is damaged.
 
 **Every finding says why it matters and how to fix it:**
@@ -80,7 +81,7 @@ In a Proxmox **LXC**, turn on *Options → Features → nesting* (and *keyctl* f
 docker compose pull && docker compose up -d
 ```
 
-Your data stays in the `hera-data` volume. `:latest` is the newest release; pin a version such as `:0.5.0` in `docker-compose.yml` to upgrade only when you choose.
+Your data stays in the `hera-data` volume. `:latest` is the newest release; pin a version such as `:0.6.0` in `docker-compose.yml` to upgrade only when you choose.
 
 ### Forgot your login?
 
@@ -114,7 +115,8 @@ Treat copies of the volume as private:
   - one admin account, with an Argon2id password hash;
   - session cookies that are HttpOnly and SameSite=Strict, and rate-limited logins;
   - a one-time setup code for creating the first account, and a strict Content Security Policy.
-- **It phones nobody.** It makes no outbound connections except to your Proxmox servers, and has no telemetry.
+- **It phones nobody.** It makes no outbound connections except to your Proxmox servers and the notification targets you add, and has no telemetry.
+- **Notifications are opt-in, and say little.** Nothing is sent until you add a target. Each one gets a summary (severity, finding, guest and server), never notes, IP addresses or tokens. Target URLs and tokens are stored encrypted, certificates are always checked, plain http is allowed only on your own network, and a slow target can never hold up a scan.
 - **Shareable reports.** Settings → Export has a redacted report with IPs, MACs, domains and notes replaced.
 
 HERA-PVE is meant for your LAN. For remote access, use Tailscale or a VPN.
@@ -146,7 +148,7 @@ HERA-PVE is meant for your LAN. For remote access, use Tailscale or a VPN.
 | `HERA_TRUST_PROXY` | off | `1` for one reverse proxy in front, or the proxy's IP or CIDR (comma-separated) to trust only it |
 | `HERA_HOSTNAMES` | (none) | Extra names it answers to, comma-separated; `*.example.com` covers subdomains |
 
-The scan interval, history length and finding thresholds are set in the UI under Settings.
+The scan interval, history length, finding thresholds and notifications are set in the UI under Settings.
 
 ## Development
 
@@ -166,7 +168,7 @@ To run your own build in Docker, uncomment `build: .` in `docker-compose.yml` an
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers how to run it locally, the rules every change has to keep (read-only, no outbound connections, no real lab data in the repo), and how to share a report without exposing your lab.
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers how to run it locally, the rules every change has to keep (read-only, no outbound connections beyond the ones you set up, no real lab data in the repo), and how to share a report without exposing your lab.
 
 Found a security problem? Please report it privately, as described in [SECURITY.md](SECURITY.md), not in a public issue.
 
