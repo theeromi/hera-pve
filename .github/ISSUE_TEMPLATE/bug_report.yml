@@ -1,0 +1,60 @@
+name: Bug report
+description: Something is wrong, or a finding is wrong or missing
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. **Never paste a token, a `.env` file or an unredacted scan here.** For a security problem, use the repository's Security tab instead (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: HERA-PVE version
+      description: It's at the bottom of every page, for example 0.5.0.
+    validations:
+      required: true
+  - type: input
+    id: proxmox
+    attributes:
+      label: Proxmox version
+      description: Proxmox VE (and Backup Server, if it's involved). Say whether it's a cluster or standalone nodes.
+      placeholder: Proxmox VE 9.2, three standalone nodes; PBS 4.2
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you run HERA-PVE
+      options:
+        - Docker Compose (the published image)
+        - Docker, built from source
+        - pnpm start (from source)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: For a wrong finding, name the check and say what's actually true in your lab.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+      placeholder: |
+        1. Go to ...
+        2. Click ...
+  - type: textarea
+    id: report
+    attributes:
+      label: Redacted report or logs (optional)
+      description: Settings → Export → Download redacted report, or `docker compose logs hera-pve`. Read it first and remove anything you don't want public.
+      render: markdown
+  - type: checkboxes
+    id: check
+    attributes:
+      label: Before you submit
+      options:
+        - label: I didn't include any tokens, passwords or unredacted IPs, host names or VM notes.
+          required: true

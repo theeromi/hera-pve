@@ -4,6 +4,8 @@
 
 It runs as one small container on your own network. It can't change anything in your lab: the token is read-only, and HERA-PVE refuses any token that isn't.
 
+![The Overview: servers, open findings by severity, storage and what changed since the last scan](docs/screenshots/overview.png)
+
 ## What you get
 
 - **Findings with fixes.** 19 checks, each with why it matters and copy-paste commands:
@@ -17,6 +19,16 @@ It runs as one small container on your own network. It can't change anything in 
 - **A clear inventory** of every VM and container across all your servers: IPs, OS, size, and when each was last backed up.
 - **Several servers**, whether standalone or clustered, scanned in parallel every 6 hours.
 - **Proxmox Backup Server, too (optional).** Connect your PBS and HERA-PVE checks that each guest's backups are still there and passed verification. It also flags guests from different servers that share a backup group, and datastores with no verify job or no garbage collection. Recovery sheets then skip a backup that's been deleted or is damaged.
+
+**Every finding says why it matters and how to fix it:**
+
+![Findings grouped by severity, one opened to show why it matters and the command that fixes it](docs/screenshots/findings.png)
+
+**Every guest gets a recovery sheet with the real restore commands:**
+
+![A recovery sheet with the guest's disks, network, newest backup and the restore commands filled in](docs/screenshots/recovery-sheet.png)
+
+The screenshots use a scrubbed scan, so the names and addresses in them are made up.
 
 ## Install (Docker)
 
@@ -148,18 +160,20 @@ pnpm test
 pnpm typecheck
 ```
 
-There are also command-line tools: `pnpm scan`, `pnpm report [--redact]`, `pnpm changes` and `pnpm scans`.
+There are also command-line tools: `pnpm scan`, `pnpm report [--redact]`, `pnpm changes` and `pnpm scans`. Servers can be configured in `.env` instead of the UI; see `.env.example`.
 
 To run your own build in Docker, uncomment `build: .` in `docker-compose.yml` and run `docker compose up -d --build`.
 
-### Releases
+## Contributing
 
-Every push to `main` is tested and published as `ghcr.io/theeromi/hera-pve:main`. To release, set the same version in `package.json` and `PRODUCT_VERSION` in `src/product.ts`, commit, then tag it:
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers how to run it locally, the rules every change has to keep (read-only, no outbound connections, no real lab data in the repo), and how to share a report without exposing your lab.
 
-```bash
-git tag v0.1.0 && git push origin v0.1.0
-```
+Found a security problem? Please report it privately, as described in [SECURITY.md](SECURITY.md), not in a public issue.
 
-That publishes `:0.1.0`, `:0.1` and `:latest`. The workflow refuses a tag that doesn't match the version in the code.
+## License
 
-Servers can be configured in `.env` instead of the UI; see `.env.example`.
+HERA-PVE is free software under the [GNU Affero General Public License v3.0 or later](LICENSE). You can use, change and share it. If you share a changed version, or run one for other people over a network, you have to make its source available under the same license.
+
+Copyright 2026 Romain Tomlinson ([codewithromi.com](https://codewithromi.com)).
+
+HERA-PVE is an independent project. It isn't affiliated with or endorsed by Proxmox Server Solutions GmbH. Proxmox is a registered trademark of Proxmox Server Solutions GmbH.

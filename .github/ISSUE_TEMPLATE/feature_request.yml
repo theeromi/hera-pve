@@ -1,0 +1,27 @@
+name: Idea or new check
+description: Something HERA-PVE should notice, show or do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        HERA-PVE stays read-only and only asks Proxmox for audit permissions. Ideas that need a token able to change things, or SSH into guests, are out of scope.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it catch or solve?
+      description: A real situation from your lab helps most.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should HERA-PVE do?
+      description: For a new check, say what should trigger it, how serious it is, and what the fix is.
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Where the information comes from (optional)
+      description: The Proxmox API endpoint or setting, if you know it.

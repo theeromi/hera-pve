@@ -1,6 +1,8 @@
-# Tests every push, then publishes the Docker image to ghcr.io/<owner>/hera-pve.
+# Tests every push and pull request, builds the image and checks that it starts.
+# Only theeromi/hera-pve publishes it, to ghcr.io/theeromi/hera-pve:
 #   push to main  -> :main  (the newest code)
 #   tag v1.2.3    -> :1.2.3, :1.2 and :latest  (what the README installs)
+# Forks and other copies run everything up to the publish steps.
 
 name: Image
 
@@ -77,13 +79,14 @@ jobs:
           docker logs hera
           exit 1
 
-      - if: github.event_name != 'pull_request'
+      - if: github.event_name != 'pull_request' && github.repository == 'theeromi/hera-pve'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build for amd64 and arm64, and publish
+        if: github.repository == 'theeromi/hera-pve'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
