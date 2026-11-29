@@ -10,6 +10,7 @@ import { Guests } from "./pages/Guests.tsx";
 import { Login } from "./pages/Login.tsx";
 import { Overview } from "./pages/Overview.tsx";
 import { RecoveryPrint } from "./pages/RecoveryPrint.tsx";
+import { RecoveryPrintAll } from "./pages/RecoveryPrintAll.tsx";
 import { ReportPrint } from "./pages/ReportPrint.tsx";
 import { Settings } from "./pages/Settings.tsx";
 import { Setup } from "./pages/Setup.tsx";
@@ -39,6 +40,7 @@ export function App() {
 
   const print = match("/guests/:conn/:vmid/recovery", path);
   if (print) return <RecoveryPrint conn={print.conn!} vmid={print.vmid!} />;
+  if (path === "/recovery") return <RecoveryPrintAll />;
   if (path === "/report") return <ReportPrint />;
 
   return (

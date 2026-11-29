@@ -14,7 +14,7 @@ It runs as one small container on your own network. It can't change anything in 
   - **Configuration:** passwords or API keys in VM notes, guest agent not running, start at boot off, stopped guests holding disk, guests with no stated purpose.
   - **Proxmox itself:** node and cluster CA certificates expiring, duplicate IPs across servers, Proxmox versions with known security holes.
   - **Updates:** a node still running an old kernel after an upgrade, Proxmox updates waiting, old kernels piling up (with the exact command to remove them safely), and package sources that quietly block updates, like the enterprise repository without a subscription, or Debian's security repository turned off.
-- **Recovery sheets.** For each guest: what it is, its disks and network, its newest backup, the exact `qmrestore` / `pct restore` command, how to restore it on a different host if the original is gone, and what to check afterwards. Print it or save it as a PDF.
+- **Recovery sheets.** For each guest: what it is, its disks and network, its newest backup, the exact `qmrestore` / `pct restore` command, how to restore it on a different host if the original is gone, and what to check afterwards. Print one or all of them, save them as a PDF or one Markdown file, or have HERA-PVE copy every sheet to a NAS share after each scan, so they're still there when this machine isn't. See [Keep the recovery sheets somewhere else](#keep-the-recovery-sheets-somewhere-else).
 - **Changes.** Every scan is compared with the one before: guests added, resized, migrated or removed, Proxmox upgrades and reboots, backup jobs edited, and findings opened or resolved.
 - **A clear inventory** of every VM and container across all your servers: IPs, OS, size, and when each was last backed up.
 - **Several servers**, whether standalone or clustered, scanned in parallel every 6 hours.
@@ -81,7 +81,7 @@ In a Proxmox **LXC**, turn on *Options → Features → nesting* (and *keyctl* f
 docker compose pull && docker compose up -d
 ```
 
-Your data stays in the `hera-data` volume. `:latest` is the newest release; pin a version such as `:0.6.0` in `docker-compose.yml` to upgrade only when you choose.
+Your data stays in the `hera-data` volume. `:latest` is the newest release; pin a version such as `:0.7.0` in `docker-compose.yml` to upgrade only when you choose.
 
 ### Forgot your login?
 
@@ -92,6 +92,45 @@ docker exec hera-pve node src/cli/reset-login.ts
 ```
 
 It prints your username and a new temporary password, and logs out every session. Log in with them, then set your own password under Settings → Account. Your servers, scan history and notes aren't touched.
+
+### Keep the recovery sheets somewhere else
+
+If the machine running HERA-PVE goes down with the rest of your lab, the recovery sheets on it go too. Keep a copy somewhere else:
+
+- **Print them all.** Guests → *All recovery sheets* puts every guest's sheet on its own page. Print it, or save it as a PDF.
+- **Download them all.** *Download all (.md)*, on the Guests page or under Settings → Export, is one Markdown file with every sheet.
+- **Copy them after every scan.** HERA-PVE can write each guest's sheet as a Markdown file to a folder on another machine, such as a NAS share, after each scan.
+
+To set up the copy:
+
+1. Mount the share on the Docker host, for example at `/mnt/nas` with an NFS or SMB entry in `/etc/fstab`. Make a folder of its own in it, with an empty `.hera-pve-recovery` file, that user 1000 can write to, since that's the user HERA-PVE runs as in the container:
+   ```bash
+   mkdir /mnt/nas/hera-recovery
+   touch /mnt/nas/hera-recovery/.hera-pve-recovery
+   chown -R 1000:1000 /mnt/nas/hera-recovery
+   ```
+   For an SMB share, mount it with `uid=1000,gid=1000` instead of changing the owner.
+
+   The `.hera-pve-recovery` file marks the folder on the share. If the share isn't mounted when the container starts, Docker makes an empty folder in its place on this machine's disk. That folder has no `.hera-pve-recovery` file, so HERA-PVE won't write to it.
+2. The container's filesystem is read-only, so the folder has to be mounted into it. In `docker-compose.yml`, uncomment the `/recovery` line under `volumes` and point it at your folder:
+   ```yaml
+       volumes:
+         - hera-data:/data
+         - /mnt/nas/hera-recovery:/recovery
+   ```
+   Then run `docker compose up -d`.
+3. In HERA-PVE, go to Settings → *Copy recovery sheets after each scan* and turn it on. It writes the sheets straight away and shows whether that worked.
+
+How the copy behaves:
+
+- There's one file per guest, named after its server, ID and name, such as `server-a-101-web.md`. Each file is written under a temporary name and then renamed, so a half-written sheet never replaces a good one.
+- When a server can't be reached, its sheets stay as they were, and so does the sheet of a guest whose node is offline. That's when you need them.
+- When a guest is gone, HERA-PVE deletes the file it wrote for it, and nothing else in the folder. Sheets of a server you remove from HERA-PVE are kept; delete them yourself when you no longer need them.
+- HERA-PVE never creates the folder, and only writes to one that has a `.hera-pve-recovery` file. If the share isn't mounted, the copy fails and Settings says why, rather than filling this machine's disk instead.
+- A failed copy never stops a scan or holds up notifications. Settings shows the last error.
+- The sheets hold IP and MAC addresses and the purpose and owner you wrote in HERA-PVE, so keep the folder private. They never hold Proxmox notes or tokens.
+
+Outside Docker, set `HERA_RECOVERY_DIR` to the folder instead.
 
 ### Back up HERA-PVE itself
 
@@ -115,6 +154,7 @@ Treat copies of the volume as private:
   - one admin account, with an Argon2id password hash;
   - session cookies that are HttpOnly and SameSite=Strict, and rate-limited logins;
   - a one-time setup code for creating the first account, and a strict Content Security Policy.
+- **It writes only to its own data folder**, plus the recovery sheet folder if you turn that copy on.
 - **It phones nobody.** It makes no outbound connections except to your Proxmox servers and the notification targets you add, and has no telemetry.
 - **Notifications are opt-in, and say little.** Nothing is sent until you add a target. Each one gets a summary (severity, finding, guest and server), never notes, IP addresses or tokens. Target URLs and tokens are stored encrypted, certificates are always checked, plain http is allowed only on your own network, and a slow target can never hold up a scan.
 - **Shareable reports.** Settings → Export has a redacted report with IPs, MACs, domains and notes replaced.
@@ -147,8 +187,9 @@ HERA-PVE is meant for your LAN. For remote access, use Tailscale or a VPN.
 | `HERA_SECRET_KEY` | (key file in the data folder) | Encrypts stored tokens. Use a random value (`openssl rand -hex 32`), not a passphrase |
 | `HERA_TRUST_PROXY` | off | `1` for one reverse proxy in front, or the proxy's IP or CIDR (comma-separated) to trust only it |
 | `HERA_HOSTNAMES` | (none) | Extra names it answers to, comma-separated; `*.example.com` covers subdomains |
+| `HERA_RECOVERY_DIR` | `/recovery` in Docker, none otherwise | Folder for the copy of every recovery sheet after each scan. Turn the copy on in Settings |
 
-The scan interval, history length, finding thresholds and notifications are set in the UI under Settings.
+The scan interval, history length, finding thresholds, notifications and the recovery sheet copy are set in the UI under Settings.
 
 ## Development
 

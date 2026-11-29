@@ -3,6 +3,7 @@
 import type { ChangeSet } from "../changes/diff.ts";
 import type { AccessEntry, AccessGroup } from "../collect/access.ts";
 import type { Settings } from "../db/settings.ts";
+import type { ExportView } from "../recovery/export.ts";
 import type { RecoverySheet } from "../recovery/sheet.ts";
 import type { Address, StorageLocation } from "../rules/lab.ts";
 import type { Finding, Severity } from "../rules/types.ts";
@@ -171,6 +172,19 @@ export interface GuestDetailDto {
   findings: FindingDto[];
   recovery: RecoverySheet;
 }
+
+/** Every guest's recovery sheet from the latest scan, for the print view. */
+export interface RecoverySheetsDto {
+  scannedAt: string | null;
+  sheets: Array<{ connectionId: string; vmid: number; sheet: RecoverySheet }>;
+  /** Servers in the scan that weren't reached, so their guests have no sheet here. */
+  unreached: string[];
+  /** Templates have no sheet. */
+  templates: number;
+}
+
+/** The automatic copy to a folder after each scan. */
+export type RecoveryExportDto = ExportView;
 
 export interface ScansDto {
   scans: Array<ScanInfo & { findings: SeverityCounts; guests: number }>;

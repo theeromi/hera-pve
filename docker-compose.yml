@@ -23,6 +23,10 @@ services:
       # HERA_HOSTNAMES: "hera.example.com"
     volumes:
       - hera-data:/data
+      # Optional: a copy of every recovery sheet after each scan, in a folder on another machine
+      # (a NAS share mounted on this host, with an empty .hera-pve-recovery file in the folder).
+      # Turn it on in Settings. See the README.
+      # - /mnt/nas/hera-recovery:/recovery
     # Nothing but /data is writable, and the process can't gain privileges.
     read_only: true
     tmpfs:

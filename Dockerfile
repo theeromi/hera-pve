@@ -29,6 +29,7 @@ FROM node:${NODE_VERSION}-alpine
 WORKDIR /app
 ENV NODE_ENV=production \
     HERA_DATA_DIR=/data \
+    HERA_RECOVERY_DIR=/recovery \
     HERA_HOST=0.0.0.0 \
     HERA_PORT=8080
 COPY --from=deps /app/node_modules ./node_modules

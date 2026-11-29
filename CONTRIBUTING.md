@@ -49,7 +49,7 @@ With no servers added, HERA-PVE doesn't scan, so the imported scan stays on scre
 | `src/proxmox/` | The GET-only API client and certificate checks |
 | `src/collect/` | What a scan reads from Proxmox VE and Proxmox Backup Server |
 | `src/rules/` | The checks. `lab.ts` has the shared helpers: addresses, backups, jobs, where storage lives |
-| `src/recovery/` | Recovery sheets |
+| `src/recovery/` | Recovery sheets, all of them at once, and the copy to a folder after each scan |
 | `src/changes/` | Comparing two scans |
 | `src/server/` | The web server, login and the API |
 | `src/notify/` | Notifications: which events fire, what each channel sends, and the sender |

@@ -7,6 +7,7 @@ import { SEVERITIES } from "../rules/types.ts";
 import { scanAndStore } from "../service.ts";
 import { scannable } from "../connections.ts";
 import { Notifier } from "../notify/notifier.ts";
+import { RecoveryExporter } from "../recovery/export.ts";
 import { cwd, openDb, printEnvProblems, problemsOf, registry, taskDaysFromEnv } from "./common.ts";
 import { formatSummary } from "./summary.ts";
 
@@ -25,6 +26,8 @@ console.log(`${PRODUCT_NAME} scan of ${connections.length} connection(s)…\n`);
 const outcome = await scanAndStore(db, connections, "manual", { taskDays: taskDaysFromEnv() });
 // Started now, awaited before exiting: the scan is already saved and its summary prints meanwhile.
 const notified = new Notifier(db, box, { log: (message) => console.error(message) }).afterScan(outcome, problemsOf(known()));
+const exporter = new RecoveryExporter(db, process.env.HERA_RECOVERY_DIR, { log: (message) => console.error(message) });
+const exported = exporter.afterScan(outcome);
 
 console.log(formatSummary(outcome.snapshot));
 console.log(
@@ -42,6 +45,10 @@ if (values.json) {
   console.log(`Snapshot also written to ${relative(cwd, file)}`);
 }
 
-await notified;
+await Promise.all([notified, exported]);
+if (exporter.enabled && exporter.view().last?.ok) console.log(`Recovery sheets copied to ${exporter.dir}.`);
+const stuck = exporter.busy;
 db.close();
 process.exitCode = outcome.record.status === "failed" ? 1 : 0;
+// A copy stuck on a hung share would keep the process alive; the scan itself is saved.
+if (stuck) process.exit();

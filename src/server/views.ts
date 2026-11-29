@@ -5,6 +5,7 @@ import type { KnownConnection } from "../connections.ts";
 import type { Database } from "../db/database.ts";
 import { findingAcks, guestNotes, noteKey } from "../db/notes.ts";
 import { getScan, listScans, loadFindings, loadSnapshot, type ScanRecord } from "../db/scans.ts";
+import { allRecoverySheets, templateCount, unreachedServers } from "../recovery/bundle.ts";
 import { buildRecoverySheet } from "../recovery/sheet.ts";
 import { formatBytes, guestAddresses, guestDisks, guestLabel, guestOs, Lab, pbsBackupName, type PbsBackup } from "../rules/lab.ts";
 import { SEVERITIES, type Finding, type Severity } from "../rules/types.ts";
@@ -17,6 +18,7 @@ import type {
   GuestDetailDto,
   GuestRow,
   OverviewDto,
+  RecoverySheetsDto,
   ScanInfo,
   ScansDto,
   ServerSummary,
@@ -225,6 +227,17 @@ export function guestDetail(db: Database, latest: Latest, connectionId: string, 
     })),
     findings: findings.filter((f) => isGuestFinding(f, c.id, g.vmid)),
     recovery: buildRecoverySheet(lab, c, g, note),
+  };
+}
+
+export function recoverySheets(db: Database, latest: Latest | undefined): RecoverySheetsDto {
+  if (!latest) return { scannedAt: null, sheets: [], unreached: [], templates: 0 };
+  const { lab } = latest;
+  return {
+    scannedAt: latest.snapshot.scannedAt,
+    sheets: allRecoverySheets(lab, guestNotes(db)).map((e) => ({ connectionId: e.conn.id, vmid: e.guest.vmid, sheet: e.sheet })),
+    unreached: unreachedServers(latest.snapshot),
+    templates: templateCount(lab),
   };
 }
 

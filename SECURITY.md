@@ -23,6 +23,7 @@ Anything that breaks one of HERA-PVE's promises, for example:
 - a token, VM note or other scan data leaking out: into logs, the API, a redacted report, a notification or an outbound connection;
 - a notification going somewhere the user didn't add, or carrying notes, IP addresses or tokens;
 - a guest or a hostile Proxmox server getting text into a command HERA-PVE tells users to run as root;
+- the recovery sheet copy writing or deleting anything outside its folder, or deleting a file HERA-PVE didn't write;
 - a way to hang or crash HERA-PVE from a server it scans.
 
 Problems in Proxmox itself belong with Proxmox, at [proxmox.com](https://www.proxmox.com/).

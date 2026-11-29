@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { Settings as SettingsShape, SettingsDto } from "../../../src/server/dto.ts";
 import { api, useApi } from "../api.ts";
 import { NotificationsCard } from "../components/Notifications.tsx";
+import { RecoveryExportCard } from "../components/RecoveryExport.tsx";
 import { Card, ErrorBox, Loading, PageHeader } from "../components/ui.tsx";
 import { Link } from "../router.tsx";
 
@@ -100,13 +101,24 @@ export function Settings() {
                 Download redacted report
               </a>
             </div>
-            <p className="muted small">For a PDF, open the print view and choose Save as PDF. Each guest's recovery sheet has its own print view too.</p>
+            <p className="muted small">For a PDF, open the print view and choose Save as PDF.</p>
             <div className="row">
               <Link to="/report" className="btn">
                 Print view of the full report
               </Link>
             </div>
+            <h3>Recovery sheets</h3>
+            <p className="muted small">Every guest's sheet at once: printed one per page, or as one Markdown file. Keep a copy somewhere that isn't this lab.</p>
+            <div className="row">
+              <Link to="/recovery" className="btn">
+                Print all recovery sheets
+              </Link>
+              <a className="btn" href="/api/recovery.md">
+                Download all (.md)
+              </a>
+            </div>
           </Card>
+          <RecoveryExportCard />
         </div>
       </div>
       <div className="settings-section">

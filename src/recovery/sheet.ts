@@ -306,13 +306,15 @@ function isBackupServer(lab: Lab, guest: GuestSnapshot): boolean {
   );
 }
 
-export function recoveryMarkdown(sheet: RecoverySheet): string {
+/** One sheet as Markdown. `depth` 2 nests it under a heading of its own, as in the all-sheets file. */
+export function recoveryMarkdown(sheet: RecoverySheet, depth = 1): string {
+  const h = (level: number) => "#".repeat(level + depth - 1);
   const out = [
-    `# Recovery sheet: ${mdText(sheet.title)}`,
+    `${h(1)} Recovery sheet: ${mdText(sheet.title)}`,
     "",
     `From the scan on ${sheet.scannedAt.slice(0, 16).replace("T", " ")} UTC. Print it, or keep it somewhere that isn't this lab.`,
     "",
-    "## What it is",
+    `${h(2)} What it is`,
     "",
     `- **Purpose:** ${mdText(sheet.purpose) || "not written down yet"}`,
     `- **Owner:** ${mdText(sheet.owner) || "not written down yet"}`,
@@ -322,19 +324,19 @@ export function recoveryMarkdown(sheet: RecoverySheet): string {
     `- **Disks:** ${mdText(sheet.disks.map((d) => `${d.key} ${formatBytes(d.bytes)} on ${d.storage ?? "?"}`).join(", ")) || "none"}`,
     ...sheet.network.map((n) => `- **${mdText(n.key)}:** ${mdText([n.bridge, n.vlan ? `VLAN ${n.vlan}` : "", n.mac ? `MAC ${n.mac}` : "", n.ips.length ? `IP ${n.ips.join(", ")}` : ""].filter(Boolean).join(", "))}`),
     "",
-    "## Newest backup",
+    `${h(2)} Newest backup`,
     "",
     sheet.backup
       ? `${formatDate(sheet.backup.taskStart)} on **${mdText(sheet.backup.storage ?? "a dump directory")}** (${sheet.backup.location.kind}: ${mdSafe(sheet.backup.location.reason)})${sheet.backup.size ? `, ${sheet.backup.size}` : ""}${sheet.backup.verification === "ok" ? ", verified by the backup server" : sheet.backup.verification === "none" ? ", not verified yet" : ""}.\n\n${codeSpan(sheet.backup.volid)}${sheet.backup.verifiedFallback ? `\n\nIf it won't restore, use the newest verified backup, from ${formatDate(sheet.backup.verifiedFallback.taskStart)}: ${codeSpan(sheet.backup.verifiedFallback.volid)}` : ""}`
       : "None found.",
     "",
   ];
-  if (sheet.warnings.length) out.push("## Before you start", "", ...sheet.warnings.map((w) => `- ⚠ ${mdSafe(w)}`), "");
-  out.push("## Restore", "");
+  if (sheet.warnings.length) out.push(`${h(2)} Before you start`, "", ...sheet.warnings.map((w) => `- ⚠ ${mdSafe(w)}`), "");
+  out.push(`${h(2)} Restore`, "");
   sheet.steps.forEach((s, i) => {
-    out.push(`### ${i + 1}. ${mdSafe(s.title)}`, "", `${mdSafe(s.where)}:`, "", ...fence("bash", s.lines), "");
+    out.push(`${h(3)} ${i + 1}. ${mdSafe(s.title)}`, "", `${mdSafe(s.where)}:`, "", ...fence("bash", s.lines), "");
     if (s.note) out.push(mdSafe(s.note), "");
   });
-  out.push("## After restoring, check", "", ...sheet.checks.map((c) => `- [ ] ${mdSafe(c)}`), "");
+  out.push(`${h(2)} After restoring, check`, "", ...sheet.checks.map((c) => `- [ ] ${mdSafe(c)}`), "");
   return out.join("\n");
 }

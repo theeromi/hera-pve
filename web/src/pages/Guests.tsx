@@ -3,7 +3,7 @@ import type { GuestRow } from "../../../src/server/dto.ts";
 import { useApi } from "../api.ts";
 import { ErrorBox, Loading, PageHeader, SeverityChip, StatusPill } from "../components/ui.tsx";
 import { bytes, day, guestPath, SEVERITIES } from "../format.ts";
-import { navigate } from "../router.tsx";
+import { Link, navigate } from "../router.tsx";
 
 type SortKey = "name" | "vmid" | "server" | "status" | "memory" | "disk" | "backup" | "findings";
 
@@ -52,7 +52,22 @@ export function Guests() {
 
   return (
     <>
-      <PageHeader title="Guests" subtitle={`${rows.length} of ${data.guests.length} VMs and containers`} />
+      <PageHeader
+        title="Guests"
+        subtitle={`${rows.length} of ${data.guests.length} VMs and containers`}
+        actions={
+          data.guests.length ? (
+            <>
+              <Link to="/recovery" className="btn">
+                All recovery sheets
+              </Link>
+              <a className="btn" href="/api/recovery.md">
+                Download all (.md)
+              </a>
+            </>
+          ) : null
+        }
+      />
       <div className="toolbar">
         <input className="search" placeholder="Search name, ID, IP, OS, purpose, tag…" value={query} onChange={(e) => setQuery(e.target.value)} />
         <select value={server} onChange={(e) => setServer(e.target.value)}>

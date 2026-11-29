@@ -14,6 +14,7 @@ import { hostnamesSetting, trustProxySetting } from "../server/network.ts";
 import { scanAndStore } from "../service.ts";
 import { scannable } from "../connections.ts";
 import { Notifier } from "../notify/notifier.ts";
+import { RecoveryExporter } from "../recovery/export.ts";
 import { cwd, openDb, printEnvProblems, problemsOf, registry } from "./common.ts";
 
 // `pnpm start`: the long-running HERA-PVE process. It scans on a schedule and
@@ -29,6 +30,7 @@ const port = Number(process.env.HERA_PORT ?? 8080);
 const last = listScans(db, 1)[0];
 const log = (message: string) => console.log(`${new Date().toISOString().slice(0, 19).replace("T", " ")}  ${message}`);
 const notifier = new Notifier(db, box, { log });
+const exporter = new RecoveryExporter(db, process.env.HERA_RECOVERY_DIR, { log });
 
 const scheduler = new Scheduler({
   intervalMinutes,
@@ -47,6 +49,8 @@ const scheduler = new Scheduler({
     const outcome = await scanAndStore(db, connections, "schedule");
     // Not awaited: notifications go out beside the next steps and never hold up the scan.
     void notifier.afterScan(outcome, problemsOf(known()));
+    // The same for the copy of every recovery sheet to HERA_RECOVERY_DIR, when it's on.
+    void exporter.afterScan(outcome);
     const { record, changes, pruned } = outcome;
     const failed = record.summary.connections.filter((c) => c.status === "failed").map((c) => c.name);
     log(
@@ -68,6 +72,7 @@ const app = buildApp({
   envProblems,
   scheduler,
   notifier,
+  exporter,
   setupCode,
   dataDir: dataDir(cwd),
   staticDir: fileURLToPath(new URL("../../dist/web", import.meta.url)),
@@ -85,6 +90,8 @@ try {
 if (box.source === "file") log(`Token secrets added in the UI are encrypted with ${join(dataDir(cwd), "secret.key")}. Set HERA_SECRET_KEY to keep the key outside the data folder.`);
 log(`${PRODUCT_NAME} ${PRODUCT_VERSION} started. Scanning every ${every(intervalMinutes)}; next scan at ${scheduler.nextRunAt().toLocaleString()}.`);
 for (const url of urls(host, port)) log(`Web UI: ${url}`);
+if (exporter.problem) log(exporter.problem);
+else if (exporter.enabled) log(`Recovery sheets are copied to ${exporter.dir} after each scan.`);
 if (setupCode) {
   log("First run: open the web UI to create the admin account. It asks for this one-time setup code:");
   log(`    ${setupCode}`);
@@ -95,8 +102,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     log("Stopping after any scan in progress…");
     await scheduler.stop();
-    // Docker waits 10 s before killing the container; a send still going after 5 s is dropped.
-    await notifier.idle(5_000);
+    // Docker waits 10 s before killing the container; a send or copy still going after 5 s is dropped.
+    await Promise.all([notifier.idle(5_000), exporter.idle(5_000)]);
     await app.close();
     db.close();
     process.exit(0);

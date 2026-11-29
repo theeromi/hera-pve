@@ -8,13 +8,15 @@ import { deleteConnection, renameConnection, saveConnection } from "../db/connec
 import type { SecretBox } from "../secrets.ts";
 import { probeCertificate, testConnection } from "./connect.ts";
 import type { Database } from "../db/database.ts";
-import { deleteFindingAck, documentedGuests, saveFindingAck, saveGuestNote } from "../db/notes.ts";
+import { deleteFindingAck, documentedGuests, guestNotes, saveFindingAck, saveGuestNote } from "../db/notes.ts";
 import { createTarget, deleteTarget, getHeraUrl, getTarget, listTargets, setHeraUrl, updateTarget } from "../db/notifications.ts";
 import { replaceFindings } from "../db/scans.ts";
 import { EVENT_IDS, TARGET_KINDS, type NotifyEvent, type TargetKind } from "../notify/catalog.ts";
 import type { Notifier } from "../notify/notifier.ts";
 import { parseHeraUrl, parseTarget, targetView } from "../notify/targets.ts";
 import { getSettings, setSetting, type Settings } from "../db/settings.ts";
+import { allRecoverySheets, recoveryBundleMarkdown } from "../recovery/bundle.ts";
+import type { RecoveryExporter } from "../recovery/export.ts";
 import { buildRecoverySheet, recoveryMarkdown } from "../recovery/sheet.ts";
 import { buildReport } from "../report/build.ts";
 import { runRules } from "../rules/index.ts";
@@ -34,8 +36,8 @@ import {
   type User,
 } from "./auth.ts";
 import { PRODUCT_VERSION } from "../product.ts";
-import type { NotificationsDto, SessionDto, SettingsDto } from "./dto.ts";
-import { changesView, currentFindings, guestDetail, guestRows, LatestScan, overview, scansList, setupView, stores } from "./views.ts";
+import type { NotificationsDto, RecoveryExportDto, RecoverySheetsDto, SessionDto, SettingsDto } from "./dto.ts";
+import { changesView, currentFindings, guestDetail, guestRows, LatestScan, overview, recoverySheets, scansList, setupView, stores } from "./views.ts";
 
 export interface AppOptions {
   db: Database;
@@ -47,6 +49,8 @@ export interface AppOptions {
   scheduler?: Scheduler;
   /** Sends notifications; needed for "Send test". */
   notifier?: Notifier;
+  /** Copies recovery sheets to HERA_RECOVERY_DIR after each scan. */
+  exporter?: RecoveryExporter;
   /** Built web UI (dist/web). */
   staticDir?: string;
   /** Required to create the first account; printed to the console at startup. */
@@ -259,6 +263,46 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const detail = guestDetail(db, l, conn.id, guest.vmid)!;
     const sheet = buildRecoverySheet(l.lab, conn, guest, { purpose: detail.purpose, owner: detail.owner, updatedAt: "" });
     return download(reply, `recovery-${conn.name}-${guest.vmid}.md`, recoveryMarkdown(sheet));
+  });
+
+  // Every guest's sheet at once: for the print view, and as one Markdown file.
+  app.get("/api/recovery", async (): Promise<RecoverySheetsDto> => recoverySheets(db, latest.get()));
+
+  app.get("/api/recovery.md", async (_request, reply) => {
+    const l = latest.get();
+    if (!l) return reply.code(404).send({ error: "No scans yet." });
+    const markdown = recoveryBundleMarkdown(l.lab, allRecoverySheets(l.lab, guestNotes(db)));
+    return download(reply, `hera-pve-recovery-sheets-${l.record.startedAt.slice(0, 10)}.md`, markdown);
+  });
+
+  const exportView = (): RecoveryExportDto =>
+    options.exporter?.view() ?? { dir: null, problem: "Copying recovery sheets isn't available in this process.", enabled: false, running: false, last: null };
+  // Answers once the copy is done, or after a few seconds with it still running (the page asks again).
+  const exportNow = async () => {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([options.exporter!.runNow(), new Promise((r) => (timer = setTimeout(r, 10_000)))]);
+    clearTimeout(timer);
+  };
+
+  app.get("/api/recovery-export", async () => exportView());
+
+  app.put<{ Body: { enabled: boolean } }>(
+    "/api/recovery-export",
+    { schema: { body: { type: "object", required: ["enabled"], additionalProperties: false, properties: { enabled: { type: "boolean" } } } } },
+    async (request, reply) => {
+      const exporter = options.exporter;
+      if (!exporter?.dir) return reply.code(409).send({ error: "Set HERA_RECOVERY_DIR to a mounted folder first, then restart HERA-PVE." });
+      exporter.setEnabled(request.body.enabled);
+      // Turning it on writes straight away, so a folder that can't be written shows up now, not after the next scan.
+      if (request.body.enabled) await exportNow();
+      return exportView();
+    },
+  );
+
+  app.post("/api/recovery-export/run", async (_request, reply) => {
+    if (!options.exporter?.enabled) return reply.code(409).send({ error: "Turn the copy on first." });
+    await exportNow();
+    return exportView();
   });
 
   app.get("/api/findings", async () => {
