@@ -8,7 +8,7 @@ import { Link } from "../router.tsx";
 /** The recovery sheet on its own page, laid out for paper. */
 export function RecoveryPrint({ conn, vmid }: { conn: string; vmid: string }) {
   const { data, error } = useApi<GuestDetailDto>(`/guests/${encodeURIComponent(conn)}/${vmid}`);
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} report />;
   if (!data) return <Loading />;
   return (
     <div className="print-page">

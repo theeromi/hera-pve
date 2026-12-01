@@ -22,7 +22,7 @@ export function Changes({ id }: { id?: string }) {
   const selected = id ?? "latest";
   const view = useApi<ChangesDto>(`/changes/${selected}`);
 
-  if (scans.error) return <ErrorBox message={scans.error} />;
+  if (scans.error) return <ErrorBox message={scans.error} report />;
   if (!scans.data) return <Loading />;
   if (scans.data.scans.length === 0) return <Empty>No scans yet.</Empty>;
 
@@ -50,7 +50,7 @@ export function Changes({ id }: { id?: string }) {
         </Card>
 
         <div>
-          {view.error ? <ErrorBox message={view.error} /> : null}
+          {view.error ? <ErrorBox message={view.error} report /> : null}
           {!view.data ? (
             <Loading />
           ) : !view.data.changes ? (

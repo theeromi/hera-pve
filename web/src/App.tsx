@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { SessionDto } from "../../src/server/dto.ts";
 import { api, UNAUTHORIZED } from "./api.ts";
 import { Layout } from "./components/Layout.tsx";
-import { ErrorBox, Loading } from "./components/ui.tsx";
+import { ErrorBox, Loading, VersionProvider } from "./components/ui.tsx";
 import { Changes } from "./pages/Changes.tsx";
 import { Findings } from "./pages/Findings.tsx";
 import { Guest } from "./pages/Guest.tsx";
@@ -34,17 +34,26 @@ export function App() {
     return () => window.removeEventListener(UNAUTHORIZED, onUnauthorized);
   }, []);
 
-  if (error) return <ErrorBox message={`Can't reach HERA-PVE: ${error}`} />;
+  if (error) return <ErrorBox message={`Can't reach HERA-PVE: ${error}`} report />;
   if (!session) return <Loading />;
   if (!session.user) return <Login firstRun={session.needsSetup} onDone={setSession} />;
 
+  const onLogout = () => setSession({ user: null, needsSetup: false, version: null });
+  return (
+    <VersionProvider value={session.version}>
+      <SignedIn username={session.user.username} version={session.version} path={path} onLogout={onLogout} />
+    </VersionProvider>
+  );
+}
+
+function SignedIn({ username, version, path, onLogout }: { username: string; version: string | null; path: string; onLogout: () => void }) {
   const print = match("/guests/:conn/:vmid/recovery", path);
   if (print) return <RecoveryPrint conn={print.conn!} vmid={print.vmid!} />;
   if (path === "/recovery") return <RecoveryPrintAll />;
   if (path === "/report") return <ReportPrint />;
 
   return (
-    <Layout username={session.user.username} version={session.version} onLogout={() => setSession({ user: null, needsSetup: false, version: null })}>
+    <Layout username={username} version={version} onLogout={onLogout}>
       <Page path={path} />
     </Layout>
   );

@@ -209,7 +209,7 @@ To run your own build in Docker, uncomment `build: .` in `docker-compose.yml` an
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers how to run it locally, the rules every change has to keep (read-only, no outbound connections beyond the ones you set up, no real lab data in the repo), and how to share a report without exposing your lab.
+Bug reports, ideas and pull requests are welcome. Found a bug? **Report a problem**, at the bottom of every page in HERA-PVE, opens the bug report form with your version filled in. Questions and ideas go in [Discussions](https://github.com/theeromi/hera-pve/discussions). [CONTRIBUTING.md](CONTRIBUTING.md) covers how to run it locally, the rules every change has to keep (read-only, no outbound connections beyond the ones you set up, no real lab data in the repo), and how to share a report without exposing your lab.
 
 Found a security problem? Please report it privately, as described in [SECURITY.md](SECURITY.md), not in a public issue.
 

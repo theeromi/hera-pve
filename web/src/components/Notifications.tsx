@@ -17,7 +17,7 @@ export function NotificationsCard() {
     if (loaded.data) setView(loaded.data);
   }, [loaded.data]);
 
-  if (loaded.error) return <ErrorBox message={loaded.error} />;
+  if (loaded.error) return <ErrorBox message={loaded.error} report />;
   if (!view) return <Loading />;
 
   return (

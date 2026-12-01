@@ -1,6 +1,6 @@
 {
   "name": "hera-pve",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "license": "AGPL-3.0-or-later",
   "private": true,
   "description": "HERA-PVE: read-only Proxmox VE audit: inventory, findings with fixes, recovery sheets",

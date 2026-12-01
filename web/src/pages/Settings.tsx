@@ -26,7 +26,7 @@ export function Settings() {
     if (data) setForm(data.settings);
   }, [data]);
 
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} report />;
   if (!data || !form) return <Loading />;
 
   const save = async (e: FormEvent) => {

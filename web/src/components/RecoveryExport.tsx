@@ -26,7 +26,7 @@ export function RecoveryExportCard() {
     return () => clearInterval(id);
   }, [running, reload]);
 
-  if (loaded.error && !view) return <ErrorBox message={loaded.error} />;
+  if (loaded.error && !view) return <ErrorBox message={loaded.error} report />;
   if (!view) return <Loading />;
 
   const send = async (path: string, init: { method: string; body?: unknown }) => {

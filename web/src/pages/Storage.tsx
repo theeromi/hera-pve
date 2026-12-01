@@ -6,7 +6,7 @@ import { Link } from "../router.tsx";
 
 export function Storage() {
   const { data, error } = useApi<{ stores: StoreDto[] }>("/storage");
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} report />;
   if (!data) return <Loading />;
 
   return (

@@ -20,7 +20,7 @@ export function Setup() {
   const [saved, setSaved] = useState<{ name: string; scanning: boolean }>();
   const [scanState, setScanState] = useState<string>();
 
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} report />;
   if (!data) return <Loading />;
   const none = data.connections.length === 0;
 
@@ -155,8 +155,8 @@ function ServerCard({ c, onChange }: { c: SetupDto["connections"][number]; onCha
         </span>
       }
     >
-      {c.problem ? <ErrorBox message={c.problem} /> : null}
-      {c.failure ? <ErrorBox message={c.failure} /> : null}
+      {c.problem ? <ErrorBox message={c.problem} report /> : null}
+      {c.failure ? <ErrorBox message={c.failure} report /> : null}
       {error ? <ErrorBox message={error} /> : null}
       <dl className="facts">
         <dt>Address</dt>

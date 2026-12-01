@@ -10,7 +10,7 @@ export function ReportPrint() {
   const findings = useApi<{ findings: FindingDto[] }>("/findings");
   const guests = useApi<{ guests: GuestRow[] }>("/guests");
   const error = overview.error ?? findings.error ?? guests.error;
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} report />;
   if (!overview.data || !findings.data || !guests.data) return <Loading />;
   const o = overview.data;
   const open = findings.data.findings.filter((f) => !f.muted);

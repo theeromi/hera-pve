@@ -785,6 +785,11 @@ dd {
   margin: 8px 0;
   white-space: pre-wrap;
 }
+.error-report {
+  margin: 6px 0 0;
+  font-size: 13px;
+  white-space: normal;
+}
 .empty {
   color: var(--muted);
   margin: 6px 0;

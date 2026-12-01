@@ -8,7 +8,7 @@ import { Link } from "../router.tsx";
 /** Every guest's recovery sheet, each starting on a new printed page. */
 export function RecoveryPrintAll() {
   const { data, error } = useApi<RecoverySheetsDto>("/recovery");
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} report />;
   if (!data) return <Loading />;
   const servers = new Set(data.sheets.map((s) => s.connectionId)).size;
 

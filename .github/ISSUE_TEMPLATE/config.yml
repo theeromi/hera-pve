@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Questions and ideas
+    url: https://github.com/theeromi/hera-pve/discussions
+    about: Ask how something works, suggest a check, or share your setup.
   - name: Report a security problem
     url: https://github.com/theeromi/hera-pve/security/advisories/new
     about: Please report security problems privately, not in a public issue.

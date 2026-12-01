@@ -1,8 +1,26 @@
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { PRODUCT_AUTHOR, PRODUCT_AUTHOR_URL, PRODUCT_NAME } from "../../../src/product.ts";
+import { reportProblemUrl } from "../../../src/report-link.ts";
 import type { Severity } from "../../../src/server/dto.ts";
 
-/** "HERA-PVE 0.4.0 · by @codewithromi". The version is left out when it isn't known (signed out). */
+/** The running version once signed in (null before), for the "Report a problem" links. */
+const VersionContext = createContext<string | null>(null);
+export const VersionProvider = VersionContext.Provider;
+
+/**
+ * Opens GitHub's bug report form with the version filled in, and nothing else. It's a link the
+ * user follows; HERA-PVE itself sends nothing. noreferrer: GitHub never learns HERA-PVE's address.
+ */
+export function ReportLink({ version }: { version?: string | null }) {
+  const known = useContext(VersionContext);
+  return (
+    <a href={reportProblemUrl(version ?? known)} target="_blank" rel="noopener noreferrer">
+      Report a problem
+    </a>
+  );
+}
+
+/** "HERA-PVE 0.7.1 · by @codewithromi · Report a problem". The version is left out when it isn't known (signed out). */
 export function Credit({ version }: { version?: string | null }) {
   return (
     <p className="credit no-print">
@@ -12,6 +30,8 @@ export function Credit({ version }: { version?: string | null }) {
       <a href={PRODUCT_AUTHOR_URL} target="_blank" rel="noopener noreferrer">
         {PRODUCT_AUTHOR}
       </a>
+      {" · "}
+      <ReportLink version={version} />
     </p>
   );
 }
@@ -126,8 +146,18 @@ export function Loading() {
   return <p className="muted loading">Loading…</p>;
 }
 
-export function ErrorBox({ message }: { message: string }) {
-  return <div className="error-box">{message}</div>;
+/** An error. `report` adds a "Report a problem" link, for failures that aren't about what the user typed. */
+export function ErrorBox({ message, report = false }: { message: string; report?: boolean }) {
+  return (
+    <div className="error-box">
+      {message}
+      {report ? (
+        <p className="error-report no-print">
+          <ReportLink />
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 export function Empty({ children }: { children: ReactNode }) {

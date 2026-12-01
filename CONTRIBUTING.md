@@ -68,13 +68,15 @@ If a check needs data the scan doesn't collect yet, add it in `src/collect/`, st
 
 ## Reporting a bug
 
-Use the bug report form. The most useful things to include:
+Use the bug report form. **Report a problem**, at the bottom of every page in HERA-PVE and under its errors, opens it with your version filled in, and nothing else. The most useful things to include:
 
 - the HERA-PVE version (at the bottom of every page), and your Proxmox VE or Backup Server version;
 - what you expected and what happened;
 - for a wrong or missing finding, a redacted report: Settings → Export → **Download redacted report**. It replaces IPs, MACs, domains and notes, but read it before you post it.
 
 Never paste a token, a `.env` file or an unredacted scan into an issue.
+
+Questions, ideas and setups you'd like to share go in [Discussions](https://github.com/theeromi/hera-pve/discussions) rather than issues.
 
 ## Pull requests
 

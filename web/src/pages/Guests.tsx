@@ -38,7 +38,7 @@ export function Guests() {
     });
   }, [data, query, server, sort]);
 
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} report />;
   if (!data) return <Loading />;
   const servers = [...new Set(data.guests.map((g) => g.connectionName))];
 

@@ -9,7 +9,7 @@ import { Link } from "../router.tsx";
 
 export function Guest({ conn, vmid }: { conn: string; vmid: string }) {
   const { data, error, reload } = useApi<GuestDetailDto>(`/guests/${encodeURIComponent(conn)}/${vmid}`);
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} report />;
   if (!data) return <Loading />;
   const g = data.row;
   // The Verified column appears only when HERA-PVE scans the backup server these backups went to.

@@ -17,7 +17,7 @@ export function Findings() {
     [data, severities, server, showMuted],
   );
 
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} report />;
   if (!data) return <Loading />;
   const servers = [...new Set(data.findings.map((f) => f.target.connectionName))];
   const muted = data.findings.filter((f) => f.muted).length;

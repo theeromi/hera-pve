@@ -19,7 +19,7 @@ export function Overview() {
     setStarting(false);
   }, [data]);
 
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} report />;
   if (!data) return <Loading />;
 
   const scanNow = async () => {
@@ -65,7 +65,7 @@ export function Overview() {
           </button>
         }
       />
-      {scanError ? <ErrorBox message={scanError} /> : null}
+      {scanError ? <ErrorBox message={scanError} report /> : null}
 
       <div className="tiles">
         <Link to="/setup" className="tile">
