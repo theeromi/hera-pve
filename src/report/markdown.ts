@@ -108,7 +108,7 @@ function compactRule(findings: Finding[]): string[] {
     "|---|---|---|---|",
     ...findings.map((f) => {
       // Inside a code span only "|" needs escaping in a table; anything else would show its backslash.
-      const fix = f.fix.commands.flatMap((c) => c.lines).map((l) => codeSpan(l.replaceAll("|", "\\|"))).join("<br>") || cell(f.fix.steps.join(" "));
+      const fix = f.fix.commands.flatMap((c) => c.lines).map((l) => codeSpan(l.replace(/\r?\n/g, " ").replaceAll("|", "\\|"))).join("<br>") || cell(f.fix.steps.join(" "));
       return `| ${mdText(f.target.connectionName)} | ${mdText(f.target.label)} | ${cell(f.summary)} | ${fix} |`;
     }),
     "",

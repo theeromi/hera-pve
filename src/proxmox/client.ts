@@ -67,7 +67,10 @@ export function createClient(conn: ConnectionConfig, options: ClientOptions = {}
             if (size > maxBytes) req.destroy(new Error(`response larger than ${maxBytes / 1024 / 1024} MB`));
             else chunks.push(chunk);
           });
-          res.on("error", (err) => reject(new ProxmoxError(path, 0, err.message)));
+          res.on("error", (err) => {
+            clearTimeout(deadline);
+            reject(new ProxmoxError(path, 0, err.message));
+          });
           res.on("end", () => {
             clearTimeout(deadline);
             const status = res.statusCode ?? 0;

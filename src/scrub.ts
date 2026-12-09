@@ -122,13 +122,21 @@ class Scrubber {
       for (const b of conn.backups) if (b.guestName) this.#guestNames.add(b.guestName);
     }
     const domains = new Set<string>();
+    // A name under a one-word suffix (pve1.lan, nas.home, box.dev) is replaced whole. The
+    // suffix on its own is an everyday word ("LAN", /dev/sda) that would be rewritten everywhere.
+    const wholeNames = new Set<string>();
+    const learnName = (raw: string) => {
+      const name = raw.toLowerCase().replace(/\.$/, "");
+      // "IP Address:10.77.0.1" in a certificate is an address, not a name under "77.0.1".
+      if (!name.includes(".") || isIP(name) || /[\s:/]/.test(name)) return;
+      const parent = name.slice(name.indexOf(".") + 1);
+      if (parent.includes(".")) domains.add(parent);
+      else wholeNames.add(name);
+    };
     for (const conn of snapshot.connections) {
       for (const node of conn.nodes) {
         for (const cert of node.certificates ?? []) {
-          for (const san of Array.isArray(cert.san) ? cert.san : []) {
-            const name = String(san).replace(/^DNS:/, "");
-            if (name.includes(".") && !isIP(name)) domains.add(name.slice(name.indexOf(".") + 1).toLowerCase());
-          }
+          for (const san of Array.isArray(cert.san) ? cert.san : []) learnName(String(san).replace(/^DNS:/, ""));
         }
       }
     }
@@ -137,10 +145,10 @@ class Scrubber {
       ...snapshot.connections.flatMap((c) => [c.host, ...(c.storage.config ?? []).map((st) => st.server)]),
       ...(snapshot.backupServers ?? []).map((b) => b.host),
     ];
-    for (const host of hosts) {
-      if (typeof host === "string" && host.includes(".") && !isIP(host)) domains.add(host.slice(host.indexOf(".") + 1).toLowerCase());
-    }
+    for (const host of hosts) if (typeof host === "string") learnName(host);
     [...domains].forEach((d, i) => this.#token(d, `example${i + 1}.internal`));
+    // The first label stays readable, as it does under a longer domain.
+    [...wholeNames].forEach((n, i) => this.#token(n, `${n.slice(0, n.indexOf("."))}.example${domains.size + i + 1}.internal`));
     for (const domain of domains) for (const word of domain.split(".")) this.#word(word);
     // Package mirrors on the LAN (apt-cacher, a local mirror). Public ones stay readable.
     let mirrors = 0;

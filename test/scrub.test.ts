@@ -87,6 +87,25 @@ describe("scrubSnapshot", () => {
     expect(text).toContain("truenas"); // the first label stays readable
   });
 
+  test("a name under a one-word suffix is replaced whole, never the suffix on its own", () => {
+    const lab = sampleLab();
+    const c = lab.connections[0]!;
+    c.host = "pve1.lan";
+    c.storage.config!.push({ storage: "nas", type: "nfs", server: "box.dev", export: "/export", path: "/mnt/pve/nas" });
+    const args = "-device usb-host,hostbus=1 /dev/sda on the LAN";
+    c.guests[0]!.config = { ...c.guests[0]!.config, args };
+    const { snapshot, leaks } = scrubSnapshot(lab, "share");
+    expect(leaks).toEqual([]);
+    const text = JSON.stringify(snapshot);
+    expect(text).not.toContain("pve1.lan");
+    expect(text).not.toContain("box.dev");
+    expect(snapshot.connections[0]!.host).toMatch(/^pve1\.example\d+\.internal$/);
+    // Before, "lan" and "dev" were replaced everywhere: "/example4.internal/sda on the example4.internal".
+    expect(snapshot.connections[0]!.guests[0]!.config!.args).toBe(args);
+    // Scrubbing the result again changes nothing.
+    expect(JSON.stringify(scrubSnapshot(snapshot, "share").snapshot)).toBe(text);
+  });
+
   test("a redacted report keeps findings that need the real data", async () => {
     const { openDatabase } = await import("../src/db/database.ts");
     const { buildReport } = await import("../src/report/build.ts");

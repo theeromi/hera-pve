@@ -44,7 +44,12 @@ export function serverKind(subjectO: string, issuerO: string): "pve" | "pbs" | "
 export async function probeCertificate(host: string, port: number, timeoutMs = 8000): Promise<ProbeResult> {
   return new Promise((resolve, reject) => {
     const socket = tls.connect({ host, port, servername: isIP(host) ? undefined : host, rejectUnauthorized: false });
+    // The idle timeout below resets on every byte, so a server trickling its handshake would
+    // never trip it. This one ends the probe after timeoutMs whatever the server does.
+    const deadline = setTimeout(() => fail(new Error(`no certificate after ${timeoutMs / 1000}s`)), timeoutMs);
+    socket.once("close", () => clearTimeout(deadline));
     const fail = (err: NodeJS.ErrnoException) => {
+      clearTimeout(deadline);
       socket.destroy();
       const hint =
         err.code === "ECONNREFUSED"
@@ -254,7 +259,8 @@ async function trustClusterCa(
   if (!node) return undefined;
   const certs = await pinned.get<Raw[]>(`/nodes/${encodeURIComponent(node)}/certificates/info`).catch(() => []);
   const ca = certs.find((c) => c.filename === "pve-root-ca.pem")?.pem;
-  if (typeof ca !== "string") return undefined;
+  // Anything but a certificate keeps the fingerprint pin (an empty CA would mean the system's trust store).
+  if (typeof ca !== "string" || !ca.includes("-----BEGIN CERTIFICATE-----")) return undefined;
 
   // Connecting by an address the certificate doesn't list needs a name it does list.
   // At most 5: each is a 10 s attempt, and a crafted certificate could list hundreds.

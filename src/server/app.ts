@@ -187,7 +187,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.post("/api/logout", async (request, reply) => {
     endSession(db, readCookie(request, COOKIE));
-    reply.header("Set-Cookie", `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+    const secure = request.protocol === "https" ? "; Secure" : "";
+    reply.header("Set-Cookie", `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}`);
     return { ok: true };
   });
 
@@ -455,8 +456,9 @@ export function buildApp(options: AppOptions): FastifyInstance {
     // New thresholds apply to the latest scan straight away rather than at the next scan.
     const l = latest.get();
     if (l && JSON.stringify(next.thresholds) !== JSON.stringify(before.thresholds)) {
-      replaceFindings(db, l.record.id, runRules(l.snapshot, next.thresholds, documentedGuests(db)));
-      l.findings = runRules(l.snapshot, next.thresholds, documentedGuests(db));
+      const findings = runRules(l.snapshot, next.thresholds, documentedGuests(db));
+      replaceFindings(db, l.record.id, findings);
+      l.findings = findings;
     }
     return { settings: getSettings(db), username: request.user!.username } satisfies SettingsDto;
   });

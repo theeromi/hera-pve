@@ -139,7 +139,12 @@ class ConnectionScan {
     snap.name = conn.name ?? snap.clusterName ?? (nodeList.length === 1 ? nodeList[0]!.name : conn.id);
     const online = new Set(nodeList.filter((n) => n.online).map((n) => n.name));
 
-    const guestResources = resources.filter((r) => r.type === "qemu" || r.type === "lxc");
+    const guestResources = resources.filter((r) => {
+      if (r.type !== "qemu" && r.type !== "lxc") return false;
+      if (Number.isInteger(Number(r.vmid)) && Number(r.vmid) > 0) return true;
+      this.#errors.push({ path: "/cluster/resources", status: 0, message: `Skipped a ${String(r.type)} guest whose VMID isn't a positive whole number.` });
+      return false;
+    });
     const [nodes, guests, tasks] = await Promise.all([
       Promise.all(nodeList.map((n) => this.#scanNode(n.name, n.ip, n.online, snap))),
       Promise.all(guestResources.map((r) => this.#scanGuest(r, online))),

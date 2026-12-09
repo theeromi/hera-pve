@@ -65,6 +65,8 @@ export function createAgent(host: string, trust: TlsTrust, maxSockets: number): 
         maxSockets,
       );
     case "ca":
+      // An empty `ca` would quietly mean the system's trust store, so it fails closed instead.
+      if (!trust.ca.includes("-----BEGIN CERTIFICATE-----")) throw new Error("The pinned CA certificate isn't a PEM certificate.");
       // `ca` replaces the default trust store: only this connection's CA is trusted.
       return new VerifiedAgent(
         { ca: trust.ca, servername: sni(trust.servername ?? host), ...identity(trust.servername) },

@@ -21,6 +21,7 @@ export function checkUrl(raw: string, what = "address"): CheckedUrl {
   if (url.protocol !== "https:" && url.protocol !== "http:") return { error: `Only http:// and https:// addresses work, not ${url.protocol}//.` };
   if (url.username || url.password) return { error: "Leave the user name and password out of the address." };
   if (!url.hostname) return { error: `That ${what} has no host name.` };
+  if (unusableHost(url.hostname)) return { error: `That ${what} is a link-local or unspecified IP address, which no notification service uses.` };
   url.hash = "";
   const warnings: string[] = [];
   if (url.protocol === "http:") {
@@ -30,15 +31,29 @@ export function checkUrl(raw: string, what = "address"): CheckedUrl {
   return { url, warnings };
 }
 
-/** Private, loopback and link-local addresses, and names only a LAN resolves (one word, .lan, .home.arpa...). */
+/**
+ * Link-local (169.254.0.0/16, fe80::/10, where cloud metadata services live) and unspecified
+ * (0.0.0.0/8, ::) addresses: no notification service listens there, so they're refused outright.
+ */
+export function unusableHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
+  const family = isIP(host);
+  if (family === 4) {
+    const [a = 0, b = 0] = host.split(".").map(Number);
+    return a === 0 || (a === 169 && b === 254);
+  }
+  return family === 6 && (host === "::" || /^fe[89ab]/.test(host));
+}
+
+/** Private and loopback addresses, and names only a LAN resolves (one word, .lan, .home.arpa...). */
 export function isLanHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
   const family = isIP(host);
   if (family === 4) {
     const [a = 0, b = 0] = host.split(".").map(Number);
-    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
   }
-  if (family === 6) return host === "::1" || /^f[cd]/.test(host) || /^fe[89ab]/.test(host);
+  if (family === 6) return host === "::1" || /^f[cd]/.test(host);
   return host === "localhost" || !host.includes(".") || LAN_SUFFIXES.some((suffix) => host.endsWith(suffix));
 }
 
